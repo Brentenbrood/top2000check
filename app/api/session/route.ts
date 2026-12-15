@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import {
+  OAUTH_COMPLETION_COOKIE,
   OAUTH_COOKIE,
   SESSION_COOKIE,
   readSession,
@@ -30,10 +31,8 @@ export async function DELETE(request: NextRequest): Promise<NextResponse> {
   const response = noStoreJson({ ok: true });
   const secure = getAppOrigin(request).startsWith("https://");
   response.cookies.set(SESSION_COOKIE, "", { ...sessionCookieOptions(0, secure), maxAge: 0 });
-  response.cookies.set(OAUTH_COOKIE, "", {
-    ...sessionCookieOptions(0, secure),
-    maxAge: 0,
-    path: "/api/auth",
-  });
+  const expiredAuthCookie = { ...sessionCookieOptions(0, secure), maxAge: 0, path: "/api/auth" };
+  response.cookies.set(OAUTH_COOKIE, "", expiredAuthCookie);
+  response.cookies.set(OAUTH_COMPLETION_COOKIE, "", expiredAuthCookie);
   return response;
 }

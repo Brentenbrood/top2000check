@@ -151,6 +151,13 @@ export function ResultsScreen({
   const [showAllSourceCards, setShowAllSourceCards] = useState(false);
   const resultsRef = useRef<HTMLDivElement>(null);
   const resultsTopRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    // Move keyboard and screen-reader focus to the result summary when the
+    // scan completes; the old scanning view no longer exists at this point.
+    headingRef.current?.focus({ preventScroll: true });
+  }, []);
 
   const summary = analysis.summary;
 
@@ -317,7 +324,12 @@ export function ResultsScreen({
                 <span className="results-hero__number" aria-hidden="true">
                   <CountUpNumber value={summary.matchedEntries} />
                 </span>
-                <h1 id="results-heading" className="results-hero__headline">
+                <h1
+                  id="results-heading"
+                  className="results-hero__headline"
+                  tabIndex={-1}
+                  ref={headingRef}
+                >
                   {summary.matchedEntries > 0 ? (
                     <span className="sr-only">{summary.matchedEntries} </span>
                   ) : null}

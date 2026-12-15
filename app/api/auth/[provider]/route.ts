@@ -18,10 +18,24 @@ import { SPOTIFY_SCOPES } from "@/lib/providers/spotify";
 
 export const runtime = "nodejs";
 
+function jsonError(status: number, code: string, message: string): NextResponse {
+  return NextResponse.json(
+    { error: { code, message } },
+    { status, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
 function redirectToApp(request: NextRequest, params: Record<string, string>): NextResponse {
-  const url = new URL("/", getAppOrigin(request));
-  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-  return NextResponse.redirect(url);
+  try {
+    const url = new URL("/", getAppOrigin(request));
+    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+    return NextResponse.redirect(url);
+  } catch {
+    return new NextResponse("Authentication is not configured correctly on this deployment.", {
+      status: 503,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
 }
 
 export async function GET(
@@ -29,12 +43,22 @@ export async function GET(
   context: { params: Promise<{ provider: string }> },
 ): Promise<NextResponse> {
   const { provider: rawProvider } = await context.params;
+  const wantsJson =
+    request.nextUrl.searchParams.get("format") === "json" ||
+    request.headers.get("accept")?.includes("application/json") === true;
+
   const provider = getConfiguredOAuthProvider(rawProvider);
   if (!provider) {
-    return redirectToApp(request, { authError: "not_configured", provider: rawProvider });
+    const message = `${rawProvider} isn't configured on this deployment.`;
+    return wantsJson
+      ? jsonError(503, "not_configured", message)
+      : redirectToApp(request, { authError: "not_configured", provider: rawProvider });
   }
   if (!isSessionSecretConfigured() && process.env.NODE_ENV === "production") {
-    return redirectToApp(request, { authError: "not_configured", provider });
+    const message = "Session encryption is not configured on this deployment.";
+    return wantsJson
+      ? jsonError(503, "not_configured", message)
+      : redirectToApp(request, { authError: "not_configured", provider });
   }
 
   try {
@@ -64,7 +88,12 @@ export async function GET(
         redirectUri,
       };
       const sealed = await sealPayload({ ...transaction }, OAUTH_TTL_SECONDS);
-      const response = NextResponse.redirect(authorizationUrl);
+      const response = wantsJson
+        ? NextResponse.json(
+            { authorizeUrl: authorizationUrl.toString() },
+            { headers: { "Cache-Control": "no-store" } },
+          )
+        : NextResponse.redirect(authorizationUrl);
       response.cookies.set(OAUTH_COOKIE, sealed, {
         ...sessionCookieOptions(OAUTH_TTL_SECONDS, secure),
         path: "/api/auth",
@@ -86,7 +115,12 @@ export async function GET(
       redirectUri,
     };
     const sealed = await sealPayload({ ...transaction }, OAUTH_TTL_SECONDS);
-    const response = NextResponse.redirect(authorizationUrl);
+    const response = wantsJson
+      ? NextResponse.json(
+          { authorizeUrl: authorizationUrl.toString() },
+          { headers: { "Cache-Control": "no-store" } },
+        )
+      : NextResponse.redirect(authorizationUrl);
     response.cookies.set(OAUTH_COOKIE, sealed, {
       ...sessionCookieOptions(OAUTH_TTL_SECONDS, secure),
       path: "/api/auth",
@@ -94,6 +128,9 @@ export async function GET(
     return response;
   } catch (error) {
     console.error("[auth] Could not start OAuth flow", error);
+    if (wantsJson) {
+      return jsonError(500, "server_error", "We couldn't start sign-in. Please try again.");
+    }
     return redirectToApp(request, { authError: "server_error", provider });
   }
 }

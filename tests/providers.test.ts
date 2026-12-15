@@ -222,6 +222,34 @@ describe("Spotify adapter", () => {
     });
   });
 
+  it("turns upstream timeouts and connection failures into typed network errors", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      }),
+    );
+    await expect(getSpotifyLikedPage("token", 0)).rejects.toMatchObject({
+      name: "ProviderError",
+      code: "network_error",
+      status: 503,
+      message: expect.stringContaining("took too long to respond"),
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("fetch failed");
+      }),
+    );
+    await expect(getDeezerPlaylistPage("token", "1", 0)).rejects.toMatchObject({
+      name: "ProviderError",
+      code: "network_error",
+      status: 503,
+      message: expect.stringContaining("Could not reach Deezer"),
+    });
+  });
+
   it("exchanges and refreshes tokens using PKCE form posts", async () => {
     const calls: Array<{ url: string; body: URLSearchParams }> = [];
     vi.stubGlobal(

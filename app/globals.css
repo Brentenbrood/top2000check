@@ -2775,6 +2775,10 @@ em {
   color: #ffd4d6;
 }
 
+.results-hero__headline:focus {
+  outline: none;
+}
+
 .results-hero__sub {
   max-width: 590px;
   color: rgba(255, 255, 255, 0.84);
@@ -3859,6 +3863,154 @@ em {
   text-transform: uppercase;
 }
 
+/* App viewport + connection modal ------------------------------------------ */
+
+.app-viewport {
+  min-height: 100vh;
+}
+
+.connection-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(14, 17, 21, 0.8);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: modal-fade-in 0.18s ease both;
+}
+
+.connection-modal__dialog {
+  position: relative;
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr);
+  width: min(100%, 570px);
+  overflow: hidden;
+  border-top: 4px solid var(--red-bright);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--charcoal);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.42);
+  animation: modal-rise-in 0.28s var(--ease-out) both;
+  outline: none;
+}
+
+.connection-modal__dialog:focus {
+  outline: none;
+}
+
+.connection-modal__art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 236px;
+  overflow: hidden;
+  background: linear-gradient(253deg, #d9151b 0%, #9c1b21 45%, #5f2228 100%);
+}
+
+.connection-modal__rings {
+  position: absolute;
+  z-index: 0;
+  width: 190px;
+  height: 190px;
+  border: 42px solid rgba(255, 255, 255, 0.14);
+  border-radius: 34px;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.connection-modal__icon {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 74px;
+  height: 74px;
+  border-radius: 4px;
+  background: #fff;
+  color: var(--red);
+  box-shadow: 0 14px 30px rgba(30, 8, 10, 0.32);
+}
+
+.connection-modal__icon--spotify {
+  color: #14833d;
+}
+
+.connection-modal__icon--deezer {
+  color: #5a2bd6;
+}
+
+.connection-modal__icon--apple {
+  color: #c9182f;
+}
+
+.connection-modal__body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 30px 30px 26px;
+}
+
+.connection-modal__body h2 {
+  margin: 10px 0 8px;
+  color: var(--charcoal);
+  font-family: var(--font-display);
+  font-size: clamp(1.65rem, 2.4vw, 2.05rem);
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+}
+
+.connection-modal__detail {
+  min-height: 45px;
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.connection-modal__bar {
+  position: relative;
+  height: 4px;
+  margin-top: 20px;
+  overflow: hidden;
+  background: #eceef0;
+}
+
+.connection-modal__bar span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -42%;
+  width: 42%;
+  background: var(--red);
+  animation: modal-progress 1.15s ease-in-out infinite;
+}
+
+.connection-modal__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 13px;
+  color: var(--charcoal);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.connection-modal__status .spinner {
+  width: 15px;
+  height: 15px;
+}
+
+.connection-modal__status small {
+  margin-left: auto;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 /* Animations --------------------------------------------------------------- */
 
 @keyframes spin {
@@ -3917,6 +4069,35 @@ em {
   to {
     opacity: 1;
     transform: scale(1) rotate(45deg);
+  }
+}
+
+@keyframes modal-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modal-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes modal-progress {
+  0% {
+    left: -42%;
+  }
+  100% {
+    left: 102%;
   }
 }
 
@@ -4532,6 +4713,38 @@ em {
   .miss-row .source-chips {
     padding-left: 32px;
   }
+
+  .connection-modal {
+    padding: 16px;
+  }
+
+  .connection-modal__dialog {
+    grid-template-columns: 1fr;
+  }
+
+  .connection-modal__art {
+    min-height: 96px;
+  }
+
+  .connection-modal__rings {
+    width: 130px;
+    height: 130px;
+    border-width: 28px;
+    border-radius: 22px;
+  }
+
+  .connection-modal__icon {
+    width: 56px;
+    height: 56px;
+  }
+
+  .connection-modal__body {
+    padding: 22px 20px 20px;
+  }
+
+  .connection-modal__detail {
+    min-height: 0;
+  }
 }
 
 @media (max-width: 370px) {
@@ -4564,5 +4777,12 @@ em {
 
   .ticker__track {
     animation: none;
+  }
+
+  .connection-modal__bar span {
+    left: 0;
+    width: 100%;
+    opacity: 0.65;
+    animation: none !important;
   }
 }

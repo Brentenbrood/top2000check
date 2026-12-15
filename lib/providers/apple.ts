@@ -1,6 +1,7 @@
 import { importPKCS8, SignJWT } from "jose";
 import type { LibraryTrack } from "@/lib/top2000/types";
 import { isAppleConfigured, requireAppleConfig } from "./config";
+import { providerFetch } from "./http";
 import {
   ProviderError,
   type ProviderOverview,
@@ -107,19 +108,14 @@ async function appleRequest<T>(
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
   }
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${developerToken}`,
-        "Music-User-Token": userToken,
-        Accept: "application/json",
-      },
-      cache: "no-store",
-    });
-  } catch {
-    throw new ProviderError("network_error", "Could not reach Apple Music. Check your connection and try again.");
-  }
+  const response = await providerFetch("Apple Music", url, {
+    headers: {
+      Authorization: `Bearer ${developerToken}`,
+      "Music-User-Token": userToken,
+      Accept: "application/json",
+    },
+    cache: "no-store",
+  });
 
   if (response.ok) return (await response.json()) as T;
 

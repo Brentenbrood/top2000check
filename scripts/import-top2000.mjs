@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import XLSX from "xlsx";
+import readXlsxFile from "read-excel-file/node";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -42,11 +42,16 @@ function duplicateKey(title, artist) {
 
 const buffer = await readFile(SOURCE_PATH);
 const sha256 = createHash("sha256").update(buffer).digest("hex");
-const workbook = XLSX.read(buffer, { type: "buffer" });
-const sheetName = workbook.SheetNames[0];
-if (!sheetName) fail("the workbook has no sheets");
-const sheet = workbook.Sheets[sheetName];
-const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null, raw: true });
+let sheets;
+try {
+  sheets = await readXlsxFile(buffer);
+} catch (error) {
+  fail(`could not read the workbook (${error instanceof Error ? error.message : "unknown error"})`);
+}
+const firstSheet = sheets[0];
+if (!firstSheet) fail("the workbook has no sheets");
+const sheetName = firstSheet.sheet;
+const rows = firstSheet.data;
 
 const titleRow = clean(rows[0]?.[0]);
 const editionMatch = titleRow.match(/editie\s+(20\d{2})/i) ?? titleRow.match(/(20\d{2})\s*$/);

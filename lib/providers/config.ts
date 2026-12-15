@@ -55,11 +55,16 @@ export function getConfiguredOAuthProvider(
 
 /**
  * Resolves the public origin used for OAuth redirect URIs.
- * NEXT_PUBLIC_APP_URL wins; otherwise derive it from the incoming request.
+ * NEXT_PUBLIC_APP_URL is authoritative and mandatory in production so a
+ * spoofed Host / X-Forwarded-Host header can never influence an OAuth redirect.
+ * In development only, the request origin (or localhost) is used as a fallback.
  */
 export function getAppOrigin(request?: Request): string {
   const configured = env("NEXT_PUBLIC_APP_URL");
   if (configured) return configured.replace(/\/+$/, "");
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("NEXT_PUBLIC_APP_URL must be configured in production");
+  }
   if (request) {
     const requestUrl = new URL(request.url);
     const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();

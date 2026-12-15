@@ -10,7 +10,9 @@ Built with Next.js 16 (App Router), TypeScript and plain CSS. The song dataset i
 - **Deezer** — OAuth. Reads favourite tracks, playlists you created, and their tracks.
 - **Apple Music** — MusicKit JS sign-in with a server-signed ES256 developer token. Reads Library Songs and playlists you can edit.
 - **Demo library** — a built-in 49-song sample across 4 sources that works with no credentials and demonstrates every part of the result.
-- **Results** — headline count, highest entry, per-source breakdown, search, source filter, and separate tabs for counted matches, possible matches, different versions and songs not in the list.
+- **Results** — headline count, highest entry, per-source breakdown, search, source filter, and separate tabs for counted matches, possible matches, different versions and songs not in the list. Focus moves to the result summary when a scan finishes.
+- **Loading modal** — every provider connection shows a blocking branded progress dialog: while the OAuth URL is prepared, during the provider redirect, while Apple Music opens, and while sign-in completes on return.
+- **Resilient scans** — provider requests time out after 15 seconds, rate limits and transient failures are retried, and “Try again” resumes from the failed source/page instead of restarting completed sources.
 - **Privacy-first** — no database, no analytics. Provider tokens live in an encrypted HTTP-only cookie (Spotify/Deezer) or `sessionStorage` (Apple Music user token) and are cleared on disconnect.
 
 | Provider | Needs credentials? | Notes |
@@ -37,7 +39,7 @@ Open <http://localhost:3000> and choose **Open demo library**. No credentials ar
 Validation commands:
 
 ```bash
-npm test          # 36 unit/integration tests (Vitest)
+npm test          # 47 unit/integration tests (Vitest)
 npm run typecheck
 npm run build
 npm run import:data
@@ -50,7 +52,7 @@ Copy `.env.example` to `.env.local` and fill in only the providers you want to e
 | Variable | Purpose |
 | --- | --- |
 | `SESSION_SECRET` | **Required in production.** Long random string used to encrypt session/state cookies. Generate with `openssl rand -base64 48`. In development an insecure built-in fallback is used. |
-| `NEXT_PUBLIC_APP_URL` | Public origin, e.g. `https://top2000.example.com` or `http://localhost:3000`. OAuth redirect URIs are built from it. If omitted, the incoming request origin is used. |
+| `NEXT_PUBLIC_APP_URL` | **Required in production.** Public origin, e.g. `https://top2000.example.com` or `http://localhost:3000`. OAuth redirect URIs are built from it; production refuses to fall back to request `Host` headers. In development the request origin (or localhost) is used as a fallback. |
 | `SPOTIFY_CLIENT_ID` | Spotify app client ID (PKCE, so no client secret). |
 | `DEEZER_APP_ID` | Deezer application ID. |
 | `DEEZER_APP_SECRET` | Deezer application secret. |
@@ -172,39 +174,46 @@ app/
   api/
     providers/             GET enabled-provider config
     session/               GET current session summary / DELETE disconnect
-    auth/[provider]/       OAuth start
-    auth/[provider]/callback/  OAuth callback + token exchange
+    auth/[provider]/       OAuth start (redirect or JSON authorizeUrl when ?format=json)
+    auth/[provider]/callback/  Validates OAuth state and hands off via encrypted cookie
+    auth/[provider]/complete/  Exchanges the code + loads profile while the finishing modal is shown
     apple/developer-token/ Signed MusicKit developer token
     library/[provider]/overview/
     library/[provider]/liked/
     library/[provider]/playlists/[playlistId]/
-components/                Landing, SetupScreen, ScanningScreen, ResultsScreen, RibbonBackdrop, shared bits
+components/                Landing, SetupScreen, ScanningScreen, ResultsScreen, ConnectionModal, RibbonBackdrop, shared bits
 lib/
-  auth/                    Encrypted JWE cookies, PKCE/state helpers
-  client/                  Browser API client, scanner, Apple MusicKit loader
-  providers/               Spotify, Deezer, Apple and demo adapters + server auth wrapper
+  auth/                    Encrypted JWE cookies, PKCE/state helpers, sign-in completion
+  client/                  Browser API client, resumable scanner, matcher runner, Apple MusicKit loader
+  providers/               Spotify, Deezer, Apple and demo adapters, timeout-aware fetch + server auth wrapper
   top2000/                 Types, normalisation, matcher
+workers/match.worker.ts    Web Worker that compares libraries against the dataset
 data/top2000/2026.json     Generated list
-scripts/import-top2000.mjs Workbook importer
+scripts/import-top2000.mjs Workbook importer (read-excel-file)
 tests/                     Vitest suites
 ```
 
 ### Scan flow
 
 1. The browser calls `/api/library/{provider}/overview` to list sources and counts.
-2. The user chooses sources. The browser then requests one page at a time from `/api/library/{provider}/...`. This keeps every server request short (Vercel-friendly) and lets the user cancel immediately.
-3. Rate limits (HTTP 429 or Deezer quota errors) are retried up to four times with the provider's `Retry-After` (or 2 seconds), showing a “Pausing briefly…” notice. Errors with dedicated codes (`reauth_required`, `forbidden`, `not_found`, `not_configured`, …) have specific UI states and a Reconnect/Retry/Back action.
-4. The browser merges duplicate tracks and runs `analyzeLibrary(tracks, dataset)` locally. The results stay in React state only. Refreshing/closing the tab loses them; reconnect or rescan to see them again.
+2. The user chooses sources. The browser then requests one page at a time from `/api/library/{provider}/...`. This keeps every server request short (Vercel-friendly) and lets the user cancel immediately. Upstream provider calls have a 15-second timeout.
+3. Rate limits (HTTP 429 or Deezer quota errors) are retried up to four times with the provider's `Retry-After` (or 2 seconds). Transient network/upstream failures are retried twice with exponential backoff. Notices appear in the scanning view while waiting.
+4. If a scan still fails, the client keeps a resumable checkpoint (completed sources, current page offset, tracks collected so far). **Try again** continues from the failed source/page; completed sources are not requested again. Auth/permission errors still show Reconnect/Back actions.
+5. The browser merges duplicate tracks and sends them to a Web Worker running `analyzeLibrary(tracks, dataset)` with a prebuilt matcher. A hidden main-thread fallback handles browsers where workers cannot start. Results stay in React state only; refreshing/closing the tab loses them.
 
-There is no database, queue or background worker.
+There is no database or job queue.
 
 ### Session & token handling
 
-- **Spotify / Deezer**: `t2k_oauth` and `t2k_session` cookies are JWE encrypted (`dir` + `A256GCM`, key derived from `SESSION_SECRET`), `HttpOnly`, `SameSite=Lax`, `Secure` whenever `NEXT_PUBLIC_APP_URL` (or the derived origin) uses HTTPS, `Path=/` for the session and `/api/auth` for the OAuth transaction. OAuth transactions expire after 10 minutes; sessions after 8 hours.
-- **OAuth CSRF**: random `state` stored inside the encrypted transaction cookie and compared with a timing-safe equality check on callback. Spotify also uses PKCE S256. Callback redirect URIs are built from trusted config/request origin, never from callback parameters.
+- **Spotify / Deezer**: `t2k_oauth`, `t2k_oauth_completion` and `t2k_session` cookies are JWE encrypted (`dir` + `A256GCM`, key derived from `SESSION_SECRET`), `HttpOnly`, `SameSite=Lax`, `Secure` when the public origin is HTTPS, `Path=/` for the session and `/api/auth` for OAuth cookies. OAuth transactions expire after 10 minutes, the completion hand-off after 3 minutes, and sessions after 8 hours.
+- **Two-step callback**: the provider callback validates `state` and immediately redirects to `/?auth=finishing&provider=…` with the authorization code inside the encrypted completion cookie. The app shows the “Finishing sign-in…” modal while `POST /api/auth/{provider}/complete` exchanges the code, loads the profile and sets the session cookie. The code never appears in the app URL, and completion is idempotent for refreshes.
+- **OAuth CSRF**: random `state` stored inside the encrypted transaction cookie and compared with a timing-safe equality check on callback. Spotify also uses PKCE S256. Redirect URIs come from required `NEXT_PUBLIC_APP_URL` in production, never from callback parameters or `Host` headers.
+- **Loading modal**: Spotify/Deezer fetch the authorize URL as JSON behind a “Connecting…” dialog, paint a “Taking you…” step, then navigate. Returning with the browser Back button restores the landing page cleanly (the modal is reset via `pageshow`). Apple Music uses the same dialog around MusicKit preparation, the sign-in popup and the initial library fetch.
 - **Apple Music**: the developer token is short-lived and server-signed; the Music User Token never touches a cookie or server storage and is sent per request from `sessionStorage`.
 - **Disconnect**: deletes the server session cookie, clears the Apple token if present, aborts any running scan and drops results from memory. Revoking the app in the streaming provider's account settings invalidates access independently.
 - Provider errors never include tokens. Unexpected errors are logged without credentials or song metadata.
+- **Security headers**: production responses include a Content-Security-Policy restricted to self plus Apple MusicKit / Apple sign-in origins (for workers and Apple Music), `nosniff`, strict referrer policy, `X-Frame-Options: DENY`, a modern Permissions-Policy and HSTS. Development adds the allowances needed for Next.js HMR.
+- **Dependency hygiene**: the workbook importer uses `read-excel-file`; the old `xlsx` package is no longer installed.
 
 ## Deployment
 

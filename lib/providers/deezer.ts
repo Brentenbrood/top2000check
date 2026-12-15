@@ -1,5 +1,6 @@
 import type { LibraryTrack } from "@/lib/top2000/types";
 import { requireDeezerConfig } from "./config";
+import { providerFetch } from "./http";
 import {
   ProviderError,
   type ProviderOverview,
@@ -52,12 +53,7 @@ export async function exchangeDeezerCode(code: string): Promise<DeezerTokens> {
   url.searchParams.set("code", code);
   url.searchParams.set("output", "json");
 
-  let response: Response;
-  try {
-    response = await fetch(url, { cache: "no-store" });
-  } catch {
-    throw new ProviderError("network_error", "Could not reach Deezer to finish signing in.");
-  }
+  const response = await providerFetch("Deezer", url, { cache: "no-store" });
   const text = await response.text().catch(() => "");
   const data = parseTokenText(text);
   if (!response.ok || !data || !asString(data.access_token)) {
@@ -94,15 +90,10 @@ async function deezerRequest<T>(
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
   }
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
-      cache: "no-store",
-    });
-  } catch {
-    throw new ProviderError("network_error", "Could not reach Deezer. Check your connection and try again.");
-  }
+  const response = await providerFetch("Deezer", url, {
+    headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+    cache: "no-store",
+  });
 
   if (response.status === 401 || response.status === 403) {
     throw new ProviderError("reauth_required", "Your Deezer session has expired. Please reconnect.");

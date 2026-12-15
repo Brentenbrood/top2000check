@@ -27,8 +27,8 @@
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "read-excel-file": "^9.3.28",
     "typescript": "^5.9.0",
-    "vitest": "^3.2.0",
-    "xlsx": "^0.18.5"
+    "vitest": "^3.2.0"
   }
 }

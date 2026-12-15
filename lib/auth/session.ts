@@ -3,8 +3,10 @@ import type { NextRequest } from "next/server";
 
 export const SESSION_COOKIE = "t2k_session";
 export const OAUTH_COOKIE = "t2k_oauth";
+export const OAUTH_COMPLETION_COOKIE = "t2k_oauth_completion";
 export const SESSION_TTL_SECONDS = 60 * 60 * 8; // 8 hours
 export const OAUTH_TTL_SECONDS = 60 * 10; // 10 minutes
+export const OAUTH_COMPLETION_TTL_SECONDS = 60 * 3; // 3 minutes
 
 export interface SessionPayload {
   kind: "session";
@@ -23,6 +25,19 @@ export interface OAuthTransaction {
   kind: "oauth";
   provider: "spotify" | "deezer";
   state: string;
+  codeVerifier?: string;
+  redirectUri: string;
+}
+
+/**
+ * Short-lived, encrypted hand-off between the OAuth callback route and the
+ * finishing client page. Keeping the code in an HTTP-only cookie means the
+ * token exchange can happen while the app's loading modal is visible.
+ */
+export interface OAuthCompletion {
+  kind: "oauth_completion";
+  provider: "spotify" | "deezer";
+  code: string;
   codeVerifier?: string;
   redirectUri: string;
 }
@@ -98,5 +113,16 @@ export async function readOAuthTransaction(
   if (!payload || payload.kind !== "oauth") return null;
   if (payload.provider !== "spotify" && payload.provider !== "deezer") return null;
   if (!payload.state) return null;
+  return payload;
+}
+
+export async function readOAuthCompletion(
+  request: NextRequest,
+): Promise<OAuthCompletion | null> {
+  const raw = request.cookies.get(OAUTH_COMPLETION_COOKIE)?.value;
+  const payload = await unsealPayload<OAuthCompletion>(raw);
+  if (!payload || payload.kind !== "oauth_completion") return null;
+  if (payload.provider !== "spotify" && payload.provider !== "deezer") return null;
+  if (!payload.code) return null;
   return payload;
 }

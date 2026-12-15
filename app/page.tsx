@@ -1,35 +1,32 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import datasetJson from "@/data/top2000/2026.json";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  clearStoredAppleToken,
   authorizeAppleMusic,
+  clearStoredAppleToken,
   getStoredAppleToken,
   preloadAppleMusic,
 } from "@/lib/client/apple";
 import { ApiError, fetchProviderOverview } from "@/lib/client/api";
+import { runMatcher } from "@/lib/client/match-runner";
 import {
+  createScanCheckpoint,
+  progressFromCheckpoint,
   scanLibrary,
-  type ScanSelection,
+  ScanInterruptedError,
+  type ScanCheckpoint,
   type ScanProgressState,
+  type ScanSelection,
 } from "@/lib/client/scan";
 import type { PublicProviderConfig } from "@/lib/providers/config";
 import type { ProviderOverview } from "@/lib/providers/types";
-import { analyzeLibrary } from "@/lib/top2000/match";
-import type {
-  AnalysisResult,
-  ProviderId,
-  SourcedTrack,
-  Top2000Dataset,
-} from "@/lib/top2000/types";
+import type { AnalysisResult, ProviderId } from "@/lib/top2000/types";
+import { ConnectionModal, type ConnectionStage } from "@/components/ConnectionModal";
 import { Landing, type LandingNotice } from "@/components/Landing";
 import { Logo } from "@/components/Logo";
 import { ResultsScreen } from "@/components/ResultsScreen";
 import { ScanningScreen, type ScanErrorInfo } from "@/components/ScanningScreen";
 import { SetupScreen, type ClientSession } from "@/components/SetupScreen";
-
-const dataset = datasetJson as Top2000Dataset;
 
 type Phase = "loading" | "landing" | "setup" | "scanning" | "results";
 
@@ -39,12 +36,75 @@ interface ScanRuntime {
   comparing: boolean;
 }
 
+interface ConnectionState {
+  provider: ProviderId;
+  stage: ConnectionStage;
+}
+
+interface CompletionData {
+  ok?: boolean;
+  provider?: string;
+  accountName?: string;
+  alreadyConnected?: boolean;
+  error?: { code?: string; message?: string };
+}
+
+interface CompletionResult {
+  ok: boolean;
+  accountName?: string;
+  error?: { code: string; message: string };
+}
+
 const PROVIDER_LABEL_FOR_ERROR: Record<string, string> = {
   spotify: "Spotify",
   deezer: "Deezer",
   apple: "Apple Music",
   demo: "Demo library",
 };
+
+// StrictMode may run the mount effect twice in development; share the
+// in-flight completion request so the one-time OAuth code is only exchanged once.
+let pendingCompletion: {
+  provider: "spotify" | "deezer";
+  promise: Promise<CompletionResult>;
+} | null = null;
+
+async function performCompletion(provider: "spotify" | "deezer"): Promise<CompletionResult> {
+  try {
+    const response = await fetch(`/api/auth/${provider}/complete`, {
+      method: "POST",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    const data = (await response.json().catch(() => null)) as CompletionData | null;
+    if (!response.ok || !data?.ok) {
+      return {
+        ok: false,
+        error: {
+          code: data?.error?.code ?? "server_error",
+          message:
+            data?.error?.message ?? "We couldn't finish signing in. Please try again.",
+        },
+      };
+    }
+    return { ok: true, accountName: data.accountName };
+  } catch {
+    return {
+      ok: false,
+      error: {
+        code: "network_error",
+        message: "We couldn't reach the server to finish signing in. Please try again.",
+      },
+    };
+  }
+}
+
+function requestCompletion(provider: "spotify" | "deezer"): Promise<CompletionResult> {
+  if (pendingCompletion?.provider === provider) return pendingCompletion.promise;
+  const promise = performCompletion(provider);
+  pendingCompletion = { provider, promise };
+  return promise;
+}
 
 function authErrorMessage(code: string, provider: string | null): string {
   const providerLabel = provider ? PROVIDER_LABEL_FOR_ERROR[provider] ?? "that service" : "your service";
@@ -67,23 +127,32 @@ function authErrorMessage(code: string, provider: string | null): string {
   }
 }
 
-function initialProgress(selections: ScanSelection[]): ScanProgressState {
-  return {
-    sources: selections.map((selection) => ({
-      ...selection,
-      status: "pending",
-      processed: 0,
-    })),
-    currentKey: null,
-    totalProcessed: 0,
-    totalExpectedKnown: selections.reduce(
-      (sum, source) => sum + (typeof source.expectedTotal === "number" ? source.expectedTotal : 0),
-      0,
-    ),
-    hasUnknownTotals: selections.some((source) => source.expectedTotal === null),
-    uniqueTracks: 0,
-    notice: null,
-  };
+/**
+ * Resolves after the browser has had a chance to paint pending modal state.
+ * The timeout fallback keeps navigation moving when rAF is throttled (for
+ * example in a background tab).
+ */
+function waitForPaint(maxMs = 80): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window === "undefined") {
+      resolve();
+      return;
+    }
+    let settled = false;
+    let timer: number | undefined;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      resolve();
+    };
+    if (document.visibilityState === "visible" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => window.requestAnimationFrame(finish));
+      timer = window.setTimeout(finish, maxMs);
+    } else {
+      window.setTimeout(finish, 0);
+    }
+  });
 }
 
 function LoadingScreen() {
@@ -104,14 +173,26 @@ export default function HomePage() {
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [notice, setNotice] = useState<LandingNotice | null>(null);
-  const [connectingProvider, setConnectingProvider] = useState<ProviderId | null>(null);
+  const [connection, setConnectionState] = useState<ConnectionState | null>(null);
   const [scanRuntime, setScanRuntime] = useState<ScanRuntime | null>(null);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
 
   const sessionGenerationRef = useRef(0);
   const scanControllerRef = useRef<AbortController | null>(null);
-  const scanSelectionsRef = useRef<ScanSelection[] | null>(null);
+  const scanCheckpointRef = useRef<ScanCheckpoint | null>(null);
   const appleTokenRef = useRef<string | null>(null);
+  const connectGuardRef = useRef(false);
+  const connectionRef = useRef<ConnectionState | null>(null);
+
+  function setConnection(next: ConnectionState | null): void {
+    connectionRef.current = next;
+    setConnectionState(next);
+  }
+
+  function closeConnection(): void {
+    connectGuardRef.current = false;
+    setConnection(null);
+  }
 
   async function enterSession(clientSession: ClientSession): Promise<void> {
     const generation = ++sessionGenerationRef.current;
@@ -173,7 +254,7 @@ export default function HomePage() {
     sessionGenerationRef.current += 1;
     scanControllerRef.current?.abort();
     scanControllerRef.current = null;
-    scanSelectionsRef.current = null;
+    scanCheckpointRef.current = null;
 
     if (current?.provider === "spotify" || current?.provider === "deezer") {
       try {
@@ -193,33 +274,68 @@ export default function HomePage() {
     setOverviewLoading(false);
     setAnalysis(null);
     setScanRuntime(null);
-    setScanSelectionsRefNull();
     setPhase("landing");
     setNotice(options?.notice ?? null);
     window.scrollTo({ top: 0 });
   }
 
-  function setScanSelectionsRefNull() {
-    scanSelectionsRef.current = null;
-  }
-
   async function handleConnect(provider: ProviderId): Promise<void> {
-    if (provider === "spotify" || provider === "deezer") {
-      setConnectingProvider(provider);
-      setNotice(null);
-      window.location.href = `/api/auth/${provider}`;
-      return;
-    }
+    if (connectGuardRef.current) return;
+    setNotice(null);
+
     if (provider === "demo") {
       await enterSession({ provider: "demo", accountName: "Demo listener" });
       return;
     }
 
-    setConnectingProvider("apple");
-    setNotice(null);
+    connectGuardRef.current = true;
+
+    if (provider === "spotify" || provider === "deezer") {
+      const providerName = PROVIDER_LABEL_FOR_ERROR[provider] ?? provider;
+      // Paint the modal before any network or navigation work starts. Once
+      // navigation begins the modal stays visible until the provider page commits.
+      setConnection({ provider, stage: "preparing" });
+      try {
+        const authRequest = fetch(`/api/auth/${provider}?format=json`, {
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        });
+        const [, response] = await Promise.all([waitForPaint(80), authRequest]);
+        const data = (await response.json().catch(() => null)) as {
+          authorizeUrl?: string;
+          error?: { message?: string };
+        } | null;
+        const authorizeUrl = typeof data?.authorizeUrl === "string" ? data.authorizeUrl : null;
+        if (!response.ok || !authorizeUrl) {
+          throw new Error(
+            data?.error?.message ?? `We couldn't start sign-in with ${providerName}. Please try again.`,
+          );
+        }
+        const parsed = new URL(authorizeUrl);
+        if (parsed.protocol !== "https:") throw new Error("The sign-in service returned an unexpected URL.");
+
+        setConnection({ provider, stage: "redirecting" });
+        await waitForPaint(70);
+        window.location.assign(parsed.toString());
+      } catch (error) {
+        closeConnection();
+        setNotice({
+          tone: "error",
+          message:
+            error instanceof Error
+              ? error.message
+              : `We couldn't start sign-in with ${providerName}. Please try again.`,
+        });
+      }
+      return;
+    }
+
+    // Apple Music runs through MusicKit in this tab and a provider popup.
+    setConnection({ provider: "apple", stage: "authorizing" });
     try {
       const token = await authorizeAppleMusic();
       appleTokenRef.current = token;
+      setConnection({ provider: "apple", stage: "loading" });
       await enterSession({ provider: "apple", accountName: "Apple Music listener" });
     } catch (error) {
       setNotice({
@@ -230,20 +346,25 @@ export default function HomePage() {
             : "Apple Music sign-in could not be completed. Please try again.",
       });
     } finally {
-      setConnectingProvider(null);
+      closeConnection();
     }
   }
 
-  function startScan(selections: ScanSelection[]): void {
+  function startScan(selections: ScanSelection[], options?: { resume?: boolean }): void {
     if (!session || selections.length === 0) return;
     const clientSession = session;
+    const resumeCheckpoint = options?.resume ? scanCheckpointRef.current : null;
+    if (resumeCheckpoint && resumeCheckpoint.provider !== clientSession.provider) return;
+    const checkpoint =
+      resumeCheckpoint ?? createScanCheckpoint(clientSession.provider, selections);
+    scanCheckpointRef.current = checkpoint;
+
     const controller = new AbortController();
     scanControllerRef.current?.abort();
     scanControllerRef.current = controller;
-    scanSelectionsRef.current = selections;
 
     setAnalysis(null);
-    setScanRuntime({ progress: initialProgress(selections), error: null, comparing: false });
+    setScanRuntime({ progress: progressFromCheckpoint(checkpoint), error: null, comparing: false });
     setPhase("scanning");
     window.scrollTo({ top: 0 });
 
@@ -254,11 +375,11 @@ export default function HomePage() {
 
     void (async () => {
       try {
-        const tracks: SourcedTrack[] = await scanLibrary({
+        const { tracks } = await scanLibrary({
           provider: clientSession.provider,
-          selections,
           appleToken,
           signal: controller.signal,
+          checkpoint,
           callbacks: {
             onProgress: (progress) => {
               if (scanControllerRef.current !== controller || controller.signal.aborted) return;
@@ -274,14 +395,15 @@ export default function HomePage() {
         setScanRuntime((previous) =>
           previous ? { ...previous, comparing: true, error: null } : previous,
         );
-        // Let the comparing state paint before running the synchronous matcher.
-        await new Promise((resolve) => setTimeout(resolve, 90));
+        await waitForPaint(50);
         if (scanControllerRef.current !== controller || controller.signal.aborted) return;
 
-        const result = analyzeLibrary(tracks, dataset);
+        // Matching runs in a Web Worker, so large libraries don't freeze the page.
+        const result = await runMatcher(tracks, controller.signal);
         if (scanControllerRef.current !== controller || controller.signal.aborted) return;
 
         scanControllerRef.current = null;
+        scanCheckpointRef.current = null;
         setAnalysis(result);
         setScanRuntime(null);
         setPhase("results");
@@ -294,7 +416,7 @@ export default function HomePage() {
         ) {
           return;
         }
-        const info = error instanceof ApiError ? error : null;
+        const interrupted = error instanceof ScanInterruptedError ? error : null;
         setScanRuntime((previous) => {
           if (!previous) return previous;
           const currentSource = previous.progress.sources.find(
@@ -304,12 +426,12 @@ export default function HomePage() {
             ...previous,
             comparing: false,
             error: {
-              code: info?.code ?? "upstream_error",
+              code: interrupted?.code ?? "upstream_error",
               message:
                 error instanceof Error && error.message
                   ? error.message
                   : "Something interrupted the scan. Please try again.",
-              sourceLabel: currentSource?.label ?? null,
+              sourceLabel: interrupted?.sourceLabel ?? currentSource?.label ?? null,
             },
           };
         });
@@ -320,19 +442,21 @@ export default function HomePage() {
   function cancelScan(): void {
     scanControllerRef.current?.abort();
     scanControllerRef.current = null;
+    scanCheckpointRef.current = null;
     setScanRuntime(null);
     setPhase("setup");
     window.scrollTo({ top: 0 });
   }
 
   function retryScan(): void {
-    const selections = scanSelectionsRef.current;
-    if (selections) startScan(selections);
+    const checkpoint = scanCheckpointRef.current;
+    if (checkpoint) startScan(checkpoint.sources, { resume: true });
   }
 
   function changeSources(): void {
     scanControllerRef.current?.abort();
     scanControllerRef.current = null;
+    scanCheckpointRef.current = null;
     setScanRuntime(null);
     setAnalysis(null);
     setPhase("setup");
@@ -351,42 +475,77 @@ export default function HomePage() {
       const authError = params.get("authError");
       const connected = params.get("connected");
       const errorProvider = params.get("provider");
-      if (authError || connected) {
-        window.history.replaceState({}, "", window.location.pathname);
+      const finishingRaw = params.get("auth") === "finishing" ? params.get("provider") : null;
+      const finishingProvider =
+        finishingRaw === "spotify" || finishingRaw === "deezer" ? finishingRaw : null;
+      const shouldCleanUrl =
+        params.has("auth") || authError !== null || connected !== null || params.has("provider");
+
+      if (finishingProvider) {
+        connectGuardRef.current = true;
+        setConnection({ provider: finishingProvider, stage: "finishing" });
       }
 
-      let loadedConfig: PublicProviderConfig | null = null;
-      let cookieSession: { provider: "spotify" | "deezer"; accountName: string } | null = null;
+      const [loadedConfig, sessionData, completion] = await Promise.all([
+        fetch("/api/providers", { cache: "no-store" })
+          .then(async (response) =>
+            response.ok ? ((await response.json()) as PublicProviderConfig) : null,
+          )
+          .catch(() => null),
+        fetch("/api/session", { cache: "no-store" })
+          .then(async (response) =>
+            response.ok
+              ? ((await response.json()) as {
+                  connected?: boolean;
+                  provider?: string;
+                  accountName?: string;
+                })
+              : null,
+          )
+          .catch(() => null),
+        finishingProvider ? requestCompletion(finishingProvider) : Promise.resolve(null),
+      ]);
 
-      try {
-        const [configResponse, sessionResponse] = await Promise.all([
-          fetch("/api/providers", { cache: "no-store" }),
-          fetch("/api/session", { cache: "no-store" }),
-        ]);
-        if (configResponse.ok) loadedConfig = (await configResponse.json()) as PublicProviderConfig;
-        if (sessionResponse.ok) {
-          const sessionData = (await sessionResponse.json()) as {
-            connected?: boolean;
-            provider?: string;
-            accountName?: string;
-          };
-          if (
-            sessionData.connected &&
-            (sessionData.provider === "spotify" || sessionData.provider === "deezer")
-          ) {
-            cookieSession = {
-              provider: sessionData.provider,
-              accountName: sessionData.accountName ?? "Listener",
-            };
-          }
-        }
-      } catch {
-        // The app still works in demo mode when config/session lookup fails.
-      }
       if (cancelled) return;
-      setConfig(loadedConfig);
+      // Clean the one-time OAuth parameters only after both StrictMode mount
+      // attempts have had a chance to read them.
+      if (shouldCleanUrl) window.history.replaceState({}, "", window.location.pathname);
 
+      setConfig(loadedConfig);
       if (loadedConfig?.providers.apple) preloadAppleMusic();
+
+      if (finishingProvider) {
+        if (!completion || !completion.ok) {
+          closeConnection();
+          setNotice({
+            tone: "error",
+            message:
+              completion?.error?.message ??
+              authErrorMessage(completion?.error?.code ?? "server_error", finishingProvider),
+          });
+          setPhase("landing");
+          return;
+        }
+        setConnection({ provider: finishingProvider, stage: "loading" });
+        await enterSession({
+          provider: finishingProvider,
+          accountName: completion.accountName ?? "Listener",
+        });
+        if (cancelled) return;
+        closeConnection();
+        return;
+      }
+
+      let cookieSession: { provider: "spotify" | "deezer"; accountName: string } | null = null;
+      if (
+        sessionData?.connected &&
+        (sessionData.provider === "spotify" || sessionData.provider === "deezer")
+      ) {
+        cookieSession = {
+          provider: sessionData.provider,
+          accountName: sessionData.accountName ?? "Listener",
+        };
+      }
 
       if (authError) {
         setNotice({ tone: "error", message: authErrorMessage(authError, errorProvider) });
@@ -417,30 +576,44 @@ export default function HomePage() {
       setPhase("landing");
     })();
 
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      // Returning with the browser Back button can restore this page from the
+      // back/forward cache with the redirect modal still open. Reset it.
+      if (connectionRef.current) {
+        closeConnection();
+        setNotice({
+          tone: "info",
+          message: "Sign-in was cancelled. You can try again whenever you're ready.",
+        });
+      }
+    };
+    window.addEventListener("pageshow", onPageShow);
+
     return () => {
       cancelled = true;
+      window.removeEventListener("pageshow", onPageShow);
       scanControllerRef.current?.abort();
     };
-    // Intentionally runs once on mount; enterSession reads refs/setters only.
+    // Intentionally runs once on mount; helper functions only read refs/setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (phase === "loading") return <LoadingScreen />;
-
-  if (phase === "landing" || !session) {
-    return (
+  let screen: ReactNode;
+  if (phase === "loading") {
+    screen = <LoadingScreen />;
+  } else if (phase === "landing" || !session) {
+    screen = (
       <Landing
         config={config}
         notice={notice}
-        connectingProvider={connectingProvider}
+        connectingProvider={connection?.provider ?? null}
         onConnect={(provider) => void handleConnect(provider)}
         onDismissNotice={() => setNotice(null)}
       />
     );
-  }
-
-  if (phase === "setup") {
-    return (
+  } else if (phase === "setup") {
+    screen = (
       <SetupScreen
         session={session}
         overview={overview}
@@ -451,10 +624,8 @@ export default function HomePage() {
         onStart={startScan}
       />
     );
-  }
-
-  if (phase === "scanning" && scanRuntime) {
-    return (
+  } else if (phase === "scanning" && scanRuntime) {
+    screen = (
       <ScanningScreen
         session={session}
         state={scanRuntime.progress}
@@ -473,10 +644,8 @@ export default function HomePage() {
         }
       />
     );
-  }
-
-  if (phase === "results" && analysis) {
-    return (
+  } else if (phase === "results" && analysis) {
+    screen = (
       <ResultsScreen
         session={session}
         analysis={analysis}
@@ -484,7 +653,18 @@ export default function HomePage() {
         onDisconnect={() => void disconnect()}
       />
     );
+  } else {
+    screen = <LoadingScreen />;
   }
 
-  return <LoadingScreen />;
+  return (
+    <>
+      <div className="app-viewport" inert={connection !== null ? true : undefined}>
+        {screen}
+      </div>
+      {connection ? (
+        <ConnectionModal provider={connection.provider} stage={connection.stage} />
+      ) : null}
+    </>
+  );
 }

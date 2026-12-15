@@ -30,6 +30,7 @@ export type ProviderErrorCode =
   | "not_found"
   | "not_configured"
   | "invalid_request"
+  | "invalid_state"
   | "upstream_error"
   | "network_error";
 
@@ -58,6 +59,7 @@ export class ProviderError extends Error {
         not_found: 404,
         not_configured: 503,
         invalid_request: 400,
+        invalid_state: 400,
         upstream_error: 502,
         network_error: 503,
       }[code];

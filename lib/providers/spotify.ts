@@ -1,5 +1,6 @@
 import type { LibraryTrack } from "@/lib/top2000/types";
 import { requireSpotifyConfig } from "./config";
+import { providerFetch } from "./http";
 import {
   ProviderError,
   type ProviderOverview,
@@ -61,15 +62,10 @@ async function spotifyRequest<T>(
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value));
   }
 
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
-      cache: "no-store",
-    });
-  } catch {
-    throw new ProviderError("network_error", "Could not reach Spotify. Check your connection and try again.");
-  }
+  const response = await providerFetch("Spotify", url, {
+    headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+    cache: "no-store",
+  });
 
   if (response.ok) return (await response.json()) as T;
 
@@ -124,17 +120,12 @@ export async function exchangeSpotifyCode(
     client_id: clientId,
     code_verifier: codeVerifier,
   });
-  let response: Response;
-  try {
-    response = await fetch(TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body,
-      cache: "no-store",
-    });
-  } catch {
-    throw new ProviderError("network_error", "Could not reach Spotify to finish signing in.");
-  }
+  const response = await providerFetch("Spotify", TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+    cache: "no-store",
+  });
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const parsed = isRecord(data) ? data : {};
@@ -152,17 +143,12 @@ export async function refreshSpotifyTokens(refreshToken: string): Promise<Spotif
     refresh_token: refreshToken,
     client_id: clientId,
   });
-  let response: Response;
-  try {
-    response = await fetch(TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body,
-      cache: "no-store",
-    });
-  } catch {
-    throw new ProviderError("network_error", "Could not reach Spotify to refresh your session.");
-  }
+  const response = await providerFetch("Spotify", TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+    cache: "no-store",
+  });
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     throw new ProviderError("reauth_required", "Your Spotify session has expired. Please reconnect.");
