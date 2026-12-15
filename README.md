@@ -217,6 +217,20 @@ Vercel (or any Node.js host that supports Next.js 16) works directly:
 
 Provider credentials and redirect URIs must match the deployed origin. For local OAuth, use `http://localhost:3000` (or `http://127.0.0.1:3000`) consistently and register that exact URI.
 
+### Docker
+
+The repository includes a multi-stage `Dockerfile` that produces Next.js standalone output on `node:22-bookworm-slim`, running as a non-root user on port 3000. Build-time assets (fonts, workbook-derived JSON, static chunks) are baked into the image; `SESSION_SECRET`, `NEXT_PUBLIC_APP_URL` and provider credentials are read at runtime.
+
+```bash
+docker build -t top2000check:local .
+docker run --rm -p 3000:3000 \
+  -e SESSION_SECRET="$(openssl rand -base64 48)" \
+  -e NEXT_PUBLIC_APP_URL="http://localhost:3000" \
+  top2000check:local
+```
+
+The image health check requests `/api/providers`. In the homelab repository, `apps/compose.yaml` builds this directory using the context `../opencode/workspace/top2000check`, routes `top2000check.local.lan` through Caddy to port 3000, and reads optional settings from `apps/.env` (see `apps/.env.example` there).
+
 ## Known limitations
 
 - Refresh/rescan is required to recover results because nothing is persisted — by design.
