@@ -47,7 +47,7 @@ npm run import:data
 
 ## Environment variables
 
-Copy `.env.example` to `.env.local` and fill in only the providers you want to enable. Buttons for unconfigured providers appear disabled.
+Copy `.env.example` to `.env.local` and fill in only the providers you want to enable. The landing page only renders streaming services whose credentials are configured; when none are configured it shows the demo option and a short setup note instead.
 
 | Variable | Purpose |
 | --- | --- |
@@ -95,7 +95,7 @@ Tokens refresh transparently; a rotated refresh token replaces the old one in th
 
 The authorization URL requests `basic_access,offline_access` only: read profile/favourites/playlists and a token that does not expire on its own. `manage_library` (write access) is **not** requested. The session cookie still expires after 8 hours and is cleared by Disconnect.
 
-Deezer's developer portal has intermittently stopped accepting new app registrations. If you cannot create an app, the provider button stays disabled when the env vars are absent. The adapter reads favourite tracks through the `tracklist` URL returned by `/user/me`, lists own playlists via `/user/me/playlists` (filtered by creator ID), and reads playlist tracks via `/playlist/{id}/tracks`. Deezer error objects returned with HTTP 200 are converted to typed errors (rate limit, re-auth, not found).
+Deezer's developer portal has intermittently stopped accepting new app registrations. If you cannot create an app or the env vars are absent, Deezer is not shown as an option on the landing page. The adapter reads favourite tracks through the `tracklist` URL returned by `/user/me`, lists own playlists via `/user/me/playlists` (filtered by creator ID), and reads playlist tracks via `/playlist/{id}/tracks`. Deezer error objects returned with HTTP 200 are converted to typed errors (rate limit, re-auth, not found).
 
 ### Apple Music
 

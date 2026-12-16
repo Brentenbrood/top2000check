@@ -48,6 +48,10 @@ export function Landing({
   onDismissNotice: () => void;
 }) {
   const providers = config?.providers;
+  const hasSpotify = providers?.spotify === true;
+  const hasDeezer = providers?.deezer === true;
+  const hasApple = providers?.apple === true;
+  const providerCount = Number(hasSpotify) + Number(hasDeezer) + Number(hasApple);
   const busy = connectingProvider !== null;
 
   return (
@@ -238,108 +242,113 @@ export function Landing({
               </p>
             </div>
 
-            <div className="provider-grid">
-              <button
-                type="button"
-                className="provider-card provider-card--spotify"
-                onClick={() => onConnect("spotify")}
-                disabled={!providers?.spotify || busy}
-                aria-label={
-                  providers?.spotify
-                    ? "Continue with Spotify"
-                    : "Spotify is not configured on this deployment"
-                }
-              >
-                <span className="provider-card__top">
-                  <span className="provider-icon provider-icon--spotify">
-                    <Music2 size={25} aria-hidden="true" />
-                  </span>
-                  <span className="provider-state">
-                    {!providers?.spotify ? (
-                      "Not set up"
-                    ) : busy ? (
-                      "Starting…"
-                    ) : (
-                      <>
-                        Most popular <ArrowUpRight size={15} aria-hidden="true" />
-                      </>
-                    )}
-                  </span>
-                </span>
-                <span className="provider-card__name">Spotify</span>
-                <span className="provider-card__desc">
-                  Liked Songs and playlists you own or collaborate on.
-                </span>
-                <span className="provider-card__action">
-                  {providers?.spotify ? "Continue with Spotify" : "Add Spotify credentials to enable"}
-                  <span className="provider-card__arrow">
-                    <ArrowRight size={19} aria-hidden="true" />
-                  </span>
-                </span>
-              </button>
+            {providerCount > 0 ? (
+              <div className={`provider-grid provider-grid--count-${providerCount}`}>
+                {hasSpotify ? (
+                  <button
+                    type="button"
+                    className="provider-card provider-card--spotify"
+                    onClick={() => onConnect("spotify")}
+                    disabled={busy}
+                    aria-label="Continue with Spotify"
+                  >
+                    <span className="provider-card__top">
+                      <span className="provider-icon provider-icon--spotify">
+                        <Music2 size={25} aria-hidden="true" />
+                      </span>
+                      <span className="provider-state">
+                        {busy ? (
+                          "Starting…"
+                        ) : (
+                          <>
+                            Most popular <ArrowUpRight size={15} aria-hidden="true" />
+                          </>
+                        )}
+                      </span>
+                    </span>
+                    <span className="provider-card__name">Spotify</span>
+                    <span className="provider-card__desc">
+                      Liked Songs and playlists you own or collaborate on.
+                    </span>
+                    <span className="provider-card__action">
+                      Continue with Spotify
+                      <span className="provider-card__arrow">
+                        <ArrowRight size={19} aria-hidden="true" />
+                      </span>
+                    </span>
+                  </button>
+                ) : null}
 
-              <button
-                type="button"
-                className="provider-card provider-card--deezer"
-                onClick={() => onConnect("deezer")}
-                disabled={!providers?.deezer || busy}
-                aria-label={
-                  providers?.deezer
-                    ? "Continue with Deezer"
-                    : "Deezer is not configured on this deployment"
-                }
-              >
-                <span className="provider-card__top">
-                  <span className="provider-icon provider-icon--deezer">
-                    <AudioLines size={24} aria-hidden="true" />
-                  </span>
-                  <span className="provider-card__tag">Official API</span>
-                </span>
-                <span className="provider-card__name">Deezer</span>
-                <span className="provider-card__desc">
-                  Favourite tracks and the playlists you created.
-                </span>
-                <span className="provider-card__action">
-                  {providers?.deezer ? "Continue with Deezer" : "Not configured"}
-                  <span className="provider-card__arrow">
-                    <ArrowRight size={19} aria-hidden="true" />
-                  </span>
-                </span>
-              </button>
+                {hasDeezer ? (
+                  <button
+                    type="button"
+                    className="provider-card provider-card--deezer"
+                    onClick={() => onConnect("deezer")}
+                    disabled={busy}
+                    aria-label="Continue with Deezer"
+                  >
+                    <span className="provider-card__top">
+                      <span className="provider-icon provider-icon--deezer">
+                        <AudioLines size={24} aria-hidden="true" />
+                      </span>
+                      <span className="provider-card__tag">Official API</span>
+                    </span>
+                    <span className="provider-card__name">Deezer</span>
+                    <span className="provider-card__desc">
+                      Favourite tracks and the playlists you created.
+                    </span>
+                    <span className="provider-card__action">
+                      Continue with Deezer
+                      <span className="provider-card__arrow">
+                        <ArrowRight size={19} aria-hidden="true" />
+                      </span>
+                    </span>
+                  </button>
+                ) : null}
 
-              <button
-                type="button"
-                className="provider-card provider-card--apple"
-                onClick={() => onConnect("apple")}
-                disabled={!providers?.apple || busy}
-                aria-label={
-                  providers?.apple
-                    ? "Continue with Apple Music"
-                    : "Apple Music is not configured on this deployment"
-                }
-              >
-                <span className="provider-card__top">
-                  <span className="provider-icon provider-icon--apple">
-                    <Disc3 size={24} aria-hidden="true" />
-                  </span>
-                  <span className="provider-card__tag">Requires subscription</span>
+                {hasApple ? (
+                  <button
+                    type="button"
+                    className="provider-card provider-card--apple"
+                    onClick={() => onConnect("apple")}
+                    disabled={busy}
+                    aria-label="Continue with Apple Music"
+                  >
+                    <span className="provider-card__top">
+                      <span className="provider-icon provider-icon--apple">
+                        <Disc3 size={24} aria-hidden="true" />
+                      </span>
+                      <span className="provider-card__tag">Requires subscription</span>
+                    </span>
+                    <span className="provider-card__name">Apple Music</span>
+                    <span className="provider-card__desc">
+                      Library Songs and playlists you can edit.
+                    </span>
+                    <span className="provider-card__action">
+                      {connectingProvider === "apple"
+                        ? "Opening Apple sign-in…"
+                        : "Continue with Apple Music"}
+                      <span className="provider-card__arrow">
+                        <ArrowRight size={19} aria-hidden="true" />
+                      </span>
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <div className="providers-empty" role="status">
+                <span className="providers-empty__icon" aria-hidden="true">
+                  <AudioLines size={20} />
                 </span>
-                <span className="provider-card__name">Apple Music</span>
-                <span className="provider-card__desc">
-                  Library Songs and playlists you can edit.
-                </span>
-                <span className="provider-card__action">
-                  {connectingProvider === "apple"
-                    ? "Opening Apple sign-in…"
-                    : providers?.apple
-                      ? "Continue with Apple Music"
-                      : "Not configured"}
-                  <span className="provider-card__arrow">
-                    <ArrowRight size={19} aria-hidden="true" />
-                  </span>
-                </span>
-              </button>
-            </div>
+                <div>
+                  <strong>No streaming services available yet</strong>
+                  <p>
+                    Streaming sign-in isn&apos;t configured on this deployment. You can still
+                    explore the demo library below.
+                  </p>
+                </div>
+              </div>
+            )}
 
             <div className="demo-strip">
               <div className="demo-strip__copy">
@@ -362,8 +371,9 @@ export function Landing({
             </div>
 
             <p className="providers-footnote">
-              Only services configured for this deployment can be connected. Demo mode is always
-              available. Provider buttons never ask for write or playback permissions.
+              {providerCount > 0
+                ? "Provider connections are read-only and never ask for write or playback permissions. Only services available on this deployment are shown."
+                : "Streaming services appear here automatically once they are configured for this deployment."}
             </p>
           </div>
         </section>
