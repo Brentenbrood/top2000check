@@ -1,18 +1,18 @@
 # syntax=docker/dockerfile:1
 
-FROM docker.io/library/node:22-bookworm-slim AS deps
+FROM docker.io/library/node:26-bookworm-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-FROM docker.io/library/node:22-bookworm-slim AS builder
+FROM docker.io/library/node:26-bookworm-slim AS builder
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
 
-FROM docker.io/library/node:22-bookworm-slim AS runner
+FROM docker.io/library/node:26-bookworm-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1

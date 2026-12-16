@@ -26,7 +26,7 @@ Built with Next.js 16 (App Router), TypeScript and plain CSS. The song dataset i
 
 ## Quick start
 
-Requires Node.js 20.9 or newer (tested on Node 26).
+Requires Node.js 22.12+, 24, or 26+ (matching the Vitest 5 toolchain; tested on Node 26).
 
 ```bash
 npm install
@@ -228,7 +228,7 @@ Provider credentials and redirect URIs must match the deployed origin. For local
 
 ### Docker
 
-The repository includes a multi-stage `Dockerfile` that produces Next.js standalone output on `node:22-bookworm-slim`, running as a non-root user on port 3000. Build-time assets (fonts, workbook-derived JSON, static chunks) are baked into the image; `SESSION_SECRET`, `NEXT_PUBLIC_APP_URL` and provider credentials are read at runtime.
+The repository includes a multi-stage `Dockerfile` that produces Next.js standalone output on `node:26-bookworm-slim`, running as a non-root user on port 3000. Build-time assets (fonts, workbook-derived JSON, static chunks) are baked into the image; `SESSION_SECRET`, `NEXT_PUBLIC_APP_URL` and provider credentials are read at runtime.
 
 ```bash
 docker build -t top2000check:local .
