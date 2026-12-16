@@ -102,7 +102,7 @@ export async function withProviderAuth(
 ): Promise<NextResponse> {
   try {
     if (!isProviderConfigured(provider)) {
-      throw new ProviderError("not_configured", "This streaming service is not configured on this deployment.");
+      throw new ProviderError("not_configured", "This streaming service isn't available right now.");
     }
 
     if (provider === "demo") {
@@ -173,6 +173,6 @@ export async function withProviderAuth(
 
 export function requireAppleConfigured(): void {
   if (!isAppleConfigured()) {
-    throw new ProviderError("not_configured", "Apple Music is not configured on this deployment.");
+    throw new ProviderError("not_configured", "Apple Music isn't available right now.");
   }
 }

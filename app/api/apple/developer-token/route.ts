@@ -11,7 +11,7 @@ export async function GET(): Promise<NextResponse> {
       {
         error: {
           code: "not_configured",
-          message: "Apple Music is not configured on this deployment.",
+          message: "Apple Music isn't available right now.",
         },
       },
       { status: 503 },

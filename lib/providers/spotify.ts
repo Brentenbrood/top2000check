@@ -76,7 +76,7 @@ async function spotifyRequest<T>(
   if (response.status === 403) {
     throw new ProviderError(
       "forbidden",
-      "Spotify refused access to this data. Development Mode apps only work for allowlisted users and require the app owner to have Spotify Premium.",
+      "Spotify didn't allow access to this library. Please try again later.",
       { providerMessage: details.message },
     );
   }

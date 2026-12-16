@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useI18n, type Messages } from "@/lib/i18n";
 import type { ProviderId } from "@/lib/top2000/types";
 import { PROVIDER_META, ProviderGlyph } from "./ProviderBits";
 import { RibbonBackdrop } from "./RibbonBackdrop";
@@ -13,55 +14,30 @@ export type ConnectionStage =
   | "finishing"
   | "loading";
 
-export interface ConnectionCopy {
-  title: string;
-  detail: string;
-}
-
-export function connectionCopy(provider: ProviderId, stage: ConnectionStage): ConnectionCopy {
-  const name = PROVIDER_META[provider].name;
-
+function connectionCopy(
+  provider: ProviderId,
+  stage: ConnectionStage,
+  t: Messages,
+): { title: string; detail: string } {
   if (provider === "apple") {
-    if (stage === "loading") {
-      return {
-        title: "Loading your Apple Music library…",
-        detail: "Reading your Library Songs and editable playlists.",
-      };
-    }
-    return {
-      title: "Opening Apple Music…",
-      detail: "Use the Apple sign-in window to continue. Keep this tab open.",
-    };
+    return stage === "loading"
+      ? { title: t.connection.appleLoading, detail: t.connection.appleLoadingDetail }
+      : { title: t.connection.appleOpening, detail: t.connection.appleOpeningDetail };
   }
-
   if (provider === "demo") {
-    return {
-      title: "Opening the demo library…",
-      detail: "Preparing the sample songs and playlists.",
-    };
+    return { title: t.connection.demoTitle, detail: t.connection.demoDetail };
   }
 
+  const name = PROVIDER_META[provider].name;
   switch (stage) {
     case "finishing":
-      return {
-        title: "Finishing sign-in…",
-        detail: `Securing your ${name} session and loading your account.`,
-      };
+      return { title: t.connection.finishing, detail: t.connection.finishingDetail(name) };
     case "loading":
-      return {
-        title: `Loading your ${name} library…`,
-        detail: "Reading your saved songs and playlists.",
-      };
+      return { title: t.connection.loading(name), detail: t.connection.loadingDetail };
     case "redirecting":
-      return {
-        title: `Taking you to ${name}…`,
-        detail: `Sign in on ${name}'s secure page. You'll return here automatically.`,
-      };
+      return { title: t.connection.redirecting(name), detail: t.connection.redirectingDetail(name) };
     default:
-      return {
-        title: `Connecting to ${name}…`,
-        detail: "Preparing a secure sign-in session. This can take a few seconds.",
-      };
+      return { title: t.connection.preparing(name), detail: t.connection.preparingDetail };
   }
 }
 
@@ -76,12 +52,14 @@ export function ConnectionModal({
   provider: ProviderId;
   stage: ConnectionStage;
 }) {
+  const { t } = useI18n();
   const [mounted, setMounted] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<Element | null>(null);
   const titleId = useId();
   const detailId = useId();
-  const copy = connectionCopy(provider, stage);
+  const copy = connectionCopy(provider, stage, t);
+  const providerName = provider === "demo" ? t.providers.demo : PROVIDER_META[provider].name;
 
   useEffect(() => {
     setMounted(true);
@@ -135,7 +113,7 @@ export function ConnectionModal({
         </div>
 
         <div className="connection-modal__body">
-          <p className="eyebrow">Secure sign-in · {PROVIDER_META[provider].name}</p>
+          <p className="eyebrow">{t.connection.eyebrow(providerName)}</p>
           <h2 id={titleId}>{copy.title}</h2>
           <p id={detailId} className="connection-modal__detail">
             {copy.detail}
@@ -147,8 +125,10 @@ export function ConnectionModal({
 
           <div className="connection-modal__status">
             <span className="spinner spinner--dark" aria-hidden="true" />
-            <span role="status" aria-live="polite">{copy.title}</span>
-            <small>Keep this tab open</small>
+            <span role="status" aria-live="polite">
+              {copy.title}
+            </span>
+            <small>{t.connection.keepOpen}</small>
           </div>
         </div>
       </div>

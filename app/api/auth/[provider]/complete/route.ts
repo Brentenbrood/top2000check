@@ -46,17 +46,17 @@ export async function POST(
   const { provider: rawProvider } = await context.params;
   const provider = getConfiguredOAuthProvider(rawProvider);
   if (!provider) {
-    return jsonError(503, "not_configured", `${rawProvider} isn't configured on this deployment.`, null, false);
+    return jsonError(503, "not_configured", `${rawProvider} isn't available right now.`, null, false);
   }
   if (!isSessionSecretConfigured() && process.env.NODE_ENV === "production") {
-    return jsonError(503, "not_configured", "Session encryption is not configured on this deployment.", null, false);
+    return jsonError(503, "not_configured", "Sign-in isn't available right now. Please try again later.", null, false);
   }
 
   let secure: boolean;
   try {
     secure = getAppOrigin(request).startsWith("https://");
   } catch {
-    return jsonError(503, "not_configured", "The public app URL is not configured on this deployment.", null, false);
+    return jsonError(503, "not_configured", "Sign-in isn't available right now. Please try again later.", null, false);
   }
 
   const existingSession = await readSession(request);

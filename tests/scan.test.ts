@@ -6,6 +6,7 @@ import {
   ScanInterruptedError,
   scanLibrary,
   type ScanCheckpoint,
+  type ScanNotice,
   type ScanProgressState,
   type ScanSelection,
 } from "@/lib/client/scan";
@@ -73,7 +74,7 @@ describe("demo library + client scanner", () => {
     });
 
     const snapshots: ScanProgressState[] = [];
-    const notices: Array<string | null> = [];
+    const notices: Array<ScanNotice | null> = [];
     const controller = new AbortController();
     const checkpoint = createScanCheckpoint("demo", demoSelections());
     const { tracks, checkpoint: finished } = await scanLibrary({
@@ -159,7 +160,7 @@ describe("demo library + client scanner", () => {
       return undefined;
     });
 
-    const notices: Array<string | null> = [];
+    const notices: Array<ScanNotice | null> = [];
     const checkpoint = createScanCheckpoint("demo", demoSelections());
     const { tracks } = await scanLibrary({
       provider: "demo",
@@ -174,7 +175,7 @@ describe("demo library + client scanner", () => {
 
     expect(roadtripAttempts).toBe(2);
     expect(tracks).toHaveLength(49);
-    expect(notices.some((notice) => notice?.includes("temporary hiccup"))).toBe(true);
+    expect(notices.some((notice) => notice?.kind === "retrying")).toBe(true);
     expect(notices[notices.length - 1]).toBeNull();
   });
 

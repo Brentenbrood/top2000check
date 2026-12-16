@@ -16,14 +16,16 @@ import {
   Unplug,
   X,
 } from "lucide-react";
+import { useI18n, type Messages } from "@/lib/i18n";
+import type { VersionFlag } from "@/lib/top2000/normalize";
 import type {
   AnalysisResult,
   MatchedTrack,
-  MatchConfidence,
   SourceRef,
   SourceStat,
   Top2000Entry,
 } from "@/lib/top2000/types";
+import { LanguageSwitcher } from "./LanguageSwitcher";
 import { Logo } from "./Logo";
 import { RibbonBackdrop } from "./RibbonBackdrop";
 import { SiteFooter } from "./SiteFooter";
@@ -31,7 +33,6 @@ import {
   PROVIDER_META,
   ProviderBadge,
   SourceChips,
-  likedLabel,
 } from "./ProviderBits";
 import type { ClientSession } from "./SetupScreen";
 
@@ -41,7 +42,7 @@ interface EntryGroup {
   entry: Top2000Entry;
   matches: MatchedTrack[];
   sources: SourceRef[];
-  bestConfidence: MatchConfidence;
+  bestConfidence: "exact" | "fuzzy";
 }
 
 function refKey(source: SourceRef): string {
@@ -72,8 +73,8 @@ function includesQuery(query: string, values: Array<string | null | undefined>):
   return values.some((value) => value?.toLowerCase().includes(query));
 }
 
-function sourceName(source: SourceRef, provider: ClientSession["provider"]): string {
-  return source.kind === "liked" ? likedLabel(provider) : source.name;
+function sourceName(source: SourceRef, likedName: string): string {
+  return source.kind === "liked" ? likedName : source.name;
 }
 
 function titleAndArtistDiffer(trackTitle: string, trackArtist: string, entry: Top2000Entry): boolean {
@@ -83,7 +84,33 @@ function titleAndArtistDiffer(trackTitle: string, trackArtist: string, entry: To
   );
 }
 
+function sameFlags(a: VersionFlag[], b: VersionFlag[]): boolean {
+  return a.length === b.length && a.every((flag, index) => flag === b[index]);
+}
+
+function versionLabel(flags: VersionFlag[], t: Messages): string {
+  if (flags.length === 0) return t.versionFlags.standard;
+  return flags.map((flag) => t.versionFlags[flag]).join(" + ");
+}
+
+function versionNoteText(match: MatchedTrack, t: Messages): string {
+  return t.versionSentence(versionLabel(match.listFlags, t), versionLabel(match.trackFlags, t));
+}
+
+function reasonText(match: MatchedTrack, t: Messages): string {
+  if (!sameFlags(match.listFlags, match.trackFlags)) return versionNoteText(match, t);
+  if (match.artistScore < 0.75) return t.matchReasons.possibleArtist;
+  if (match.confidence === "fuzzy") return t.matchReasons.fuzzy;
+  if (match.confidence === "exact") {
+    return match.trackFlags.length > 0
+      ? t.matchReasons.exactVersioned(versionLabel(match.trackFlags, t))
+      : t.matchReasons.exact;
+  }
+  return t.matchReasons.possibleTitle;
+}
+
 function CountUpNumber({ value, suffix }: { value: number; suffix?: string }) {
+  const { formatNumber } = useI18n();
   const [shown, setShown] = useState(0);
   useEffect(() => {
     const reduce =
@@ -107,7 +134,7 @@ function CountUpNumber({ value, suffix }: { value: number; suffix?: string }) {
   }, [value]);
   return (
     <>
-      {shown.toLocaleString("en-US")}
+      {formatNumber(shown)}
       {suffix}
     </>
   );
@@ -142,8 +169,10 @@ export function ResultsScreen({
   onNewScan: () => void;
   onDisconnect: () => void;
 }) {
+  const { t, formatNumber } = useI18n();
   const provider = session.provider;
-  const meta = PROVIDER_META[provider];
+  const providerName = provider === "demo" ? t.providers.demo : PROVIDER_META[provider].name;
+  const providerLikedLabel = t.sources.liked(provider);
   const [tab, setTab] = useState<ResultsTab>("matches");
   const [query, setQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState("all");
@@ -154,8 +183,6 @@ export function ResultsScreen({
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    // Move keyboard and screen-reader focus to the result summary when the
-    // scan completes; the old scanning view no longer exists at this point.
     headingRef.current?.focus({ preventScroll: true });
   }, []);
 
@@ -190,6 +217,7 @@ export function ResultsScreen({
     );
   }, [analysis.sourceStats]);
 
+  const statLabel = (stat: SourceStat) => (stat.kind === "liked" ? providerLikedLabel : stat.label);
   const hitStats = rankedStats.filter((stat) => stat.matchedEntries > 0);
   const defaultSourceCards = (
     summary.matchedEntries > 0 ? hitStats.slice(0, 6) : rankedStats.slice(0, 4)
@@ -209,12 +237,12 @@ export function ResultsScreen({
         ...group.matches.flatMap((match) => [
           match.track.title,
           match.track.artist,
-          match.reason,
+          reasonText(match, t),
         ]),
-        ...group.sources.map((source) => sourceName(source, provider)),
+        ...group.sources.map((source) => sourceName(source, providerLikedLabel)),
       ]);
     });
-  }, [groups, normalisedQuery, provider, sourceFilter]);
+  }, [groups, normalisedQuery, providerLikedLabel, sourceFilter, t]);
 
   const filteredPossible = useMemo(() => {
     return analysis.possible.filter((item) => {
@@ -224,11 +252,11 @@ export function ResultsScreen({
         item.entry.artist,
         item.track.title,
         item.track.artist,
-        item.reason,
-        ...item.track.sources.map((source) => sourceName(source, provider)),
+        reasonText(item, t),
+        ...item.track.sources.map((source) => sourceName(source, providerLikedLabel)),
       ]);
     });
-  }, [analysis.possible, normalisedQuery, provider, sourceFilter]);
+  }, [analysis.possible, normalisedQuery, providerLikedLabel, sourceFilter, t]);
 
   const filteredVersions = useMemo(() => {
     return analysis.versionMismatches.filter((item) => {
@@ -238,11 +266,11 @@ export function ResultsScreen({
         item.entry.artist,
         item.track.title,
         item.track.artist,
-        item.versionNote,
-        ...item.track.sources.map((source) => sourceName(source, provider)),
+        versionNoteText(item, t),
+        ...item.track.sources.map((source) => sourceName(source, providerLikedLabel)),
       ]);
     });
-  }, [analysis.versionMismatches, normalisedQuery, provider, sourceFilter]);
+  }, [analysis.versionMismatches, normalisedQuery, providerLikedLabel, sourceFilter, t]);
 
   const filteredNotInList = useMemo(() => {
     return analysis.notInList.filter((track) => {
@@ -251,20 +279,20 @@ export function ResultsScreen({
         track.title,
         track.artist,
         track.album,
-        ...track.sources.map((source) => sourceName(source, provider)),
+        ...track.sources.map((source) => sourceName(source, providerLikedLabel)),
       ]);
     });
-  }, [analysis.notInList, normalisedQuery, provider, sourceFilter]);
+  }, [analysis.notInList, normalisedQuery, providerLikedLabel, sourceFilter]);
 
   useEffect(() => {
     setVisibleNotInList(60);
   }, [tab, normalisedQuery, sourceFilter]);
 
   const tabs: Array<{ id: ResultsTab; label: string; count: number }> = [
-    { id: "matches", label: "In the list", count: summary.matchedEntries },
-    { id: "possible", label: "Possible matches", count: summary.possibleCount },
-    { id: "versions", label: "Different version", count: summary.versionCount },
-    { id: "notInList", label: "Not in the list", count: summary.notInListCount },
+    { id: "matches", label: t.results.tabs.inList, count: summary.matchedEntries },
+    { id: "possible", label: t.results.tabs.possible, count: summary.possibleCount },
+    { id: "versions", label: t.results.tabs.versions, count: summary.versionCount },
+    { id: "notInList", label: t.results.tabs.notInList, count: summary.notInListCount },
   ];
   const activeTab = tabs.find((item) => item.id === tab) ?? tabs[0];
   const filtersActive = normalisedQuery.length > 0 || sourceFilter !== "all";
@@ -283,12 +311,14 @@ export function ResultsScreen({
   };
 
   const topMatch = summary.topMatch;
-  const listShare = ((summary.matchedEntries / 2000) * 100).toFixed(2).replace(/\.?0+$/, "");
-  const hitRate =
+  const listShare = formatNumber(Number(((summary.matchedEntries / 2000) * 100).toFixed(2)));
+  const hitRate = formatNumber(
     analysis.totalTracks > 0
       ? Math.round((summary.matchedTracks / analysis.totalTracks) * 100)
-      : 0;
-  const providerLikedLabel = likedLabel(provider);
+      : 0,
+  );
+  const selectedSourceStat = rankedStats.find((stat) => stat.key === sourceFilter);
+  const activeSourceLabel = selectedSourceStat ? statLabel(selectedSourceStat) : null;
 
   return (
     <div className="results-page">
@@ -296,157 +326,161 @@ export function ResultsScreen({
         <div className="container app-header__inner">
           <Logo light />
           <div className="app-header__right app-header__right--results">
-            <ProviderBadge provider={provider} label={session.accountName} compact />
+            <LanguageSwitcher />
+            <ProviderBadge
+              provider={provider}
+              label={
+                provider === "demo"
+                  ? t.providers.demo
+                  : provider === "apple"
+                    ? t.setup.appleAccount
+                    : session.accountName
+              }
+              compact
+            />
             <button type="button" className="btn btn--quiet btn--sm" onClick={onNewScan}>
               <RefreshCw size={15} aria-hidden="true" />
-              <span className="hide-on-small">Change sources</span>
-              <span className="show-on-small">Rescan</span>
+              <span className="hide-on-small">{t.results.header.changeSources}</span>
+              <span className="show-on-small">{t.results.header.rescanShort}</span>
             </button>
             <button type="button" className="btn btn--quiet btn--sm" onClick={onDisconnect}>
               <Unplug size={15} aria-hidden="true" />
-              Disconnect
+              <span className="hide-on-small">{t.results.header.disconnect}</span>
+              <span className="show-on-small">{t.results.header.disconnectShort}</span>
             </button>
           </div>
         </div>
       </header>
 
       <main ref={resultsRef}>
-        {/* Hero summary */}
         <section className="results-band" aria-labelledby="results-heading">
           <RibbonBackdrop variant="results" />
           <div className="container results-hero-wrap">
-          <div className={`results-hero${summary.matchedEntries === 0 ? " results-hero--zero" : ""}`}>
-            <div className="results-hero__main">
-              <p className="eyebrow eyebrow--light">
-                Your result · {meta.name} · Editie {analysis.edition}
-              </p>
-              <div className="results-hero__score">
-                <span className="results-hero__number" aria-hidden="true">
-                  <CountUpNumber value={summary.matchedEntries} />
-                </span>
-                <h1
-                  id="results-heading"
-                  className="results-hero__headline"
-                  tabIndex={-1}
-                  ref={headingRef}
-                >
-                  {summary.matchedEntries > 0 ? (
-                    <span className="sr-only">{summary.matchedEntries} </span>
-                  ) : null}
-                  {summary.matchedEntries === 0 ? (
-                    <>
-                      {analysis.totalTracks === 0 ? (
+            <div className={`results-hero${summary.matchedEntries === 0 ? " results-hero--zero" : ""}`}>
+              <div className="results-hero__main">
+                <p className="eyebrow eyebrow--light">
+                  {t.results.hero.eyebrow(providerName, analysis.edition)}
+                </p>
+                <div className="results-hero__score">
+                  <span className="results-hero__number" aria-hidden="true">
+                    <CountUpNumber value={summary.matchedEntries} />
+                  </span>
+                  <h1
+                    id="results-heading"
+                    className="results-hero__headline"
+                    tabIndex={-1}
+                    ref={headingRef}
+                  >
+                    {summary.matchedEntries > 0 ? (
+                      <span className="sr-only">{formatNumber(summary.matchedEntries)} </span>
+                    ) : null}
+                    {summary.matchedEntries === 0 ? (
+                      analysis.totalTracks === 0 ? (
                         <>
-                          No songs to compare <em>just yet.</em>
+                          {t.results.hero.zeroNoTracksA} <em>{t.results.hero.zeroNoTracksEm}</em>
                         </>
                       ) : (
                         <>
-                          Not on the list <em>this year.</em>
+                          {t.results.hero.zeroTitleA} <em>{t.results.hero.zeroTitleEm}</em>
                         </>
-                      )}
-                    </>
-                  ) : summary.matchedEntries === 1 ? (
+                      )
+                    ) : (
+                      <>
+                        {t.results.hero.titleA} <em>{t.results.hero.titleEm}</em>
+                      </>
+                    )}
+                  </h1>
+                </div>
+                <p className="results-hero__sub">
+                  {summary.matchedEntries > 0 ? (
                     <>
-                      of your songs made <em>the list.</em>
+                      {t.results.hero.summaryMatchedLead(
+                        summary.matchedEntries,
+                        summary.matchedTracks,
+                      )}{" "}
+                      {t.results.hero.summaryMatchedJoin}{" "}
+                      <strong>
+                        {t.results.hero.summaryMatchedStrong(listShare, analysis.edition)}
+                      </strong>{" "}
+                      {t.results.hero.summaryMatchedTail(formatNumber(analysis.totalTracks))}
                     </>
                   ) : (
                     <>
-                      of your songs made <em>the list.</em>
+                      {t.results.hero.summaryZeroLead(formatNumber(analysis.totalTracks))}{" "}
+                      {summary.versionCount + summary.possibleCount > 0
+                        ? t.results.hero.summaryZeroNearMiss
+                        : t.results.hero.summaryZeroNoNearMiss}
                     </>
                   )}
-                </h1>
-              </div>
-              <p className="results-hero__sub">
-                {summary.matchedEntries > 0 ? (
-                  <>
-                    {summary.matchedEntries === 1 ? "One entry" : `${summary.matchedEntries} entries`}{" "}
-                    matched by {summary.matchedTracks}{" "}
-                    {summary.matchedTracks === 1 ? "song" : "songs"} in your library. That&apos;s{" "}
-                    <strong>
-                      {listShare}% of the entire {analysis.edition} Top 2000
-                    </strong>{" "}
-                    — from {analysis.totalTracks.toLocaleString("en-US")} songs checked.
-                  </>
-                ) : (
-                  <>
-                    We checked {analysis.totalTracks.toLocaleString("en-US")}{" "}
-                    {analysis.totalTracks === 1 ? "song" : "songs"} from your library and none of
-                    them landed in the Top 2000.{" "}
-                    {summary.versionCount + summary.possibleCount > 0
-                      ? "There are a few near misses to inspect below."
-                      : "The list is unforgiving this year."}
-                  </>
-                )}
-              </p>
+                </p>
 
-              <div className="results-hero__stats">
-                <div>
-                  <span className="results-hero__stat-label">Songs checked</span>
-                  <strong>{analysis.totalTracks.toLocaleString("en-US")}</strong>
-                </div>
-                <div>
-                  <span className="results-hero__stat-label">Hit rate</span>
-                  <strong>{hitRate}%</strong>
-                </div>
-                <div>
-                  <span className="results-hero__stat-label">Sources scanned</span>
-                  <strong>{analysis.sourceStats.length}</strong>
-                </div>
-                <div>
-                  <span className="results-hero__stat-label">Share of the list</span>
-                  <strong>{listShare}%</strong>
-                </div>
-              </div>
-            </div>
-
-            <div className="results-hero__side">
-              {topMatch ? (
-                <div className="top-match">
-                  <p className="eyebrow eyebrow--light">
-                    <Trophy size={14} aria-hidden="true" /> Your highest entry
-                  </p>
-                  <div className="top-match__rank">
-                    <span>#</span>
-                    {topMatch.entry.rank}
+                <div className="results-hero__stats">
+                  <div>
+                    <span className="results-hero__stat-label">{t.results.hero.statChecked}</span>
+                    <strong>{formatNumber(analysis.totalTracks)}</strong>
                   </div>
-                  <div className="top-match__body">
-                    <h2>{topMatch.entry.title}</h2>
-                    <p>
-                      {topMatch.entry.artist} · {topMatch.entry.year}
+                  <div>
+                    <span className="results-hero__stat-label">{t.results.hero.statHitRate}</span>
+                    <strong>{hitRate}%</strong>
+                  </div>
+                  <div>
+                    <span className="results-hero__stat-label">{t.results.hero.statSources}</span>
+                    <strong>{formatNumber(analysis.sourceStats.length)}</strong>
+                  </div>
+                  <div>
+                    <span className="results-hero__stat-label">{t.results.hero.statShare}</span>
+                    <strong>{listShare}%</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="results-hero__side">
+                {topMatch ? (
+                  <div className="top-match">
+                    <p className="eyebrow eyebrow--light">
+                      <Trophy size={14} aria-hidden="true" /> {t.results.hero.highestEntry}
                     </p>
-                    <SourceChips sources={topMatch.track.sources} provider={provider} max={3} />
-                    {topMatch.confidence === "fuzzy" ? (
-                      <span className="match-type match-type--fuzzy" title={topMatch.reason}>
-                        Close match
-                      </span>
-                    ) : null}
+                    <div className="top-match__rank">
+                      <span>#</span>
+                      {formatNumber(topMatch.entry.rank)}
+                    </div>
+                    <div className="top-match__body">
+                      <h2>{topMatch.entry.title}</h2>
+                      <p>
+                        {topMatch.entry.artist} · {topMatch.entry.year}
+                      </p>
+                      <SourceChips sources={topMatch.track.sources} provider={provider} max={3} />
+                      {topMatch.confidence === "fuzzy" ? (
+                        <span
+                          className="match-type match-type--fuzzy"
+                          title={reasonText(topMatch, t)}
+                        >
+                          {t.matchTypes.close}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <div className="top-match top-match--empty">
-                  <p className="eyebrow eyebrow--light">
-                    <Sparkles size={14} aria-hidden="true" /> Your highest entry
-                  </p>
-                  <div className="top-match__rank top-match__rank--empty">—</div>
-                  <p className="top-match__empty-copy">
-                    No rank to show yet. A different version or a possible match might still be
-                    worth a look.
-                  </p>
-                </div>
-              )}
+                ) : (
+                  <div className="top-match top-match--empty">
+                    <p className="eyebrow eyebrow--light">
+                      <Sparkles size={14} aria-hidden="true" /> {t.results.hero.highestEntry}
+                    </p>
+                    <div className="top-match__rank top-match__rank--empty">—</div>
+                    <p className="top-match__empty-copy">{t.results.hero.noRank}</p>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
           </div>
         </section>
 
-        {/* Source breakdown */}
         {rankedStats.length > 0 ? (
           <section className="container results-section" aria-labelledby="breakdown-heading">
             <div className="results-section__head">
               <div>
-                <p className="eyebrow">Where your hits live</p>
+                <p className="eyebrow">{t.results.breakdown.eyebrow}</p>
                 <h2 id="breakdown-heading">
-                  {providerLikedLabel} <em>&amp;</em> playlist breakdown
+                  {providerLikedLabel} <em>&amp;</em> {t.results.breakdown.breakdownWord}
                 </h2>
               </div>
               {hasHiddenSourceCards ? (
@@ -456,8 +490,8 @@ export function ResultsScreen({
                   onClick={() => setShowAllSourceCards((value) => !value)}
                 >
                   {showAllSourceCards
-                    ? "Show fewer sources"
-                    : `Show all ${rankedStats.length} sources`}
+                    ? t.results.breakdown.showFewer
+                    : t.results.breakdown.showAll(rankedStats.length)}
                 </button>
               ) : null}
             </div>
@@ -469,6 +503,7 @@ export function ResultsScreen({
                     ? Math.min(100, Math.round((stat.matchedEntries / stat.totalTracks) * 100))
                     : 0;
                 const active = sourceFilter === stat.key;
+                const label = statLabel(stat);
                 return (
                   <button
                     type="button"
@@ -480,8 +515,8 @@ export function ResultsScreen({
                     aria-pressed={active}
                     title={
                       active
-                        ? "Click again to show all sources"
-                        : `Show hits from ${stat.label}`
+                        ? t.results.breakdown.cardTitleClear
+                        : t.results.breakdown.cardTitleShow(label)
                     }
                   >
                     <span className="source-stat__top">
@@ -496,15 +531,13 @@ export function ResultsScreen({
                           <ListMusic size={16} aria-hidden="true" />
                         )}
                       </span>
-                      <span className="source-stat__label">{stat.label}</span>
+                      <span className="source-stat__label">{label}</span>
                       {active ? <Check size={15} aria-hidden="true" /> : null}
                     </span>
                     <span className="source-stat__numbers">
-                      <strong>{stat.matchedEntries.toLocaleString("en-US")}</strong>
+                      <strong>{formatNumber(stat.matchedEntries)}</strong>
                       <span>
-                        {stat.matchedEntries === 1 ? "hit" : "hits"} from{" "}
-                        {stat.totalTracks.toLocaleString("en-US")}{" "}
-                        {stat.totalTracks === 1 ? "song" : "songs"}
+                        {t.results.breakdown.hitsFrom(stat.matchedEntries, stat.totalTracks)}
                       </span>
                     </span>
                     <span className="source-stat__bar" aria-hidden="true">
@@ -517,9 +550,8 @@ export function ResultsScreen({
           </section>
         ) : null}
 
-        {/* Tabs and results list */}
         <section className="container results-section results-section--list" ref={resultsTopRef}>
-          <div className="results-tabs" role="tablist" aria-label="Result categories">
+          <div className="results-tabs" role="tablist" aria-label={t.results.tabs.aria}>
             {tabs.map((item) => (
               <button
                 key={item.id}
@@ -542,7 +574,7 @@ export function ResultsScreen({
                 }}
               >
                 <span>{item.label}</span>
-                <span className="results-tab__count">{item.count.toLocaleString("en-US")}</span>
+                <span className="results-tab__count">{formatNumber(item.count)}</span>
               </button>
             ))}
           </div>
@@ -550,7 +582,7 @@ export function ResultsScreen({
           <div className="results-toolbar">
             <label className="search-field">
               <Search size={17} aria-hidden="true" />
-              <span className="sr-only">Search results</span>
+              <span className="sr-only">{t.results.searchAria}</span>
               <input
                 id="results-search"
                 name="q"
@@ -560,8 +592,8 @@ export function ResultsScreen({
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={
                   tab === "notInList"
-                    ? "Search your library…"
-                    : "Search by song, artist or playlist…"
+                    ? t.results.searchPlaceholderLibrary
+                    : t.results.searchPlaceholderList
                 }
               />
               {query ? (
@@ -569,7 +601,7 @@ export function ResultsScreen({
                   type="button"
                   className="search-field__clear"
                   onClick={() => setQuery("")}
-                  aria-label="Clear search"
+                  aria-label={t.results.clearSearchAria}
                 >
                   <X size={15} aria-hidden="true" />
                 </button>
@@ -577,20 +609,22 @@ export function ResultsScreen({
             </label>
 
             <label className="select-field">
-              <span className="sr-only">Filter by source</span>
+              <span className="sr-only">{t.results.filterAria}</span>
               <select
                 id="results-source"
                 name="source"
                 value={sourceFilter}
                 onChange={(event) => setSourceFilter(event.target.value)}
               >
-                <option value="all">All sources</option>
-                {analysis.sourceStats.map((stat) => (
-                  <option key={stat.key} value={stat.key}>
-                    {stat.label} ({stat.matchedEntries}{" "}
-                    {stat.matchedEntries === 1 ? "hit" : "hits"})
-                  </option>
-                ))}
+                <option value="all">{t.results.allSources}</option>
+                {analysis.sourceStats.map((stat) => {
+                  const label = statLabel(stat);
+                  return (
+                    <option key={stat.key} value={stat.key}>
+                      {t.results.sourceOption(label, stat.matchedEntries)}
+                    </option>
+                  );
+                })}
               </select>
               <ChevronDown size={16} aria-hidden="true" />
             </label>
@@ -599,14 +633,14 @@ export function ResultsScreen({
           {filtersActive ? (
             <div className="active-filters">
               <span>
-                Showing “{activeTab.label}”{" "}
-                {sourceFilter === "all"
-                  ? "across all sources"
-                  : `from “${analysis.sourceStats.find((stat) => stat.key === sourceFilter)?.label ?? "one source"}”`}
-                {normalisedQuery ? ` matching “${query.trim()}”` : ""}
+                {t.results.activeFilters(
+                  activeTab.label,
+                  sourceFilter === "all" ? null : activeSourceLabel,
+                  normalisedQuery ? query.trim() : null,
+                )}
               </span>
               <button type="button" className="text-btn" onClick={clearFilters}>
-                Clear filters
+                {t.results.clearFilters}
               </button>
             </div>
           ) : null}
@@ -624,30 +658,34 @@ export function ResultsScreen({
                     <Check size={17} aria-hidden="true" />
                   </span>
                   <p>
-                    <strong>These count.</strong> Each song below is in the {analysis.edition}{" "}
-                    Top 2000. If one song appears in several sources, it is shown once with all of
-                    its sources.
+                    <strong>{t.results.intros.matchesTitle}</strong>{" "}
+                    {t.results.intros.matchesBody(analysis.edition)}
                   </p>
                 </div>
 
                 {filteredGroups.length === 0 ? (
                   <EmptyPanel
-                    icon={filtersActive ? <Search size={23} aria-hidden="true" /> : <ListMusic size={23} aria-hidden="true" />}
-                    title={filtersActive ? "No hits match these filters" : "No songs in the list yet"}
+                    icon={
+                      filtersActive ? (
+                        <Search size={23} aria-hidden="true" />
+                      ) : (
+                        <ListMusic size={23} aria-hidden="true" />
+                      )
+                    }
+                    title={
+                      filtersActive ? t.results.empty.filteredHitsTitle : t.results.empty.noHitsTitle
+                    }
                   >
                     {filtersActive ? (
                       <>
-                        Try a different search or{" "}
+                        {t.results.empty.filteredHitsBefore}{" "}
                         <button type="button" className="inline-link" onClick={clearFilters}>
-                          clear the filters
+                          {t.results.empty.filteredHitsLink}
                         </button>{" "}
-                        to see all {summary.matchedEntries} hits.
+                        {t.results.empty.filteredHitsAfter(summary.matchedEntries)}
                       </>
                     ) : (
-                      <>
-                        None of the songs you selected made the {analysis.edition} list. Check the
-                        other tabs for near misses and different versions.
-                      </>
+                      t.results.empty.noHitsText
                     )}
                   </EmptyPanel>
                 ) : (
@@ -665,16 +703,17 @@ export function ResultsScreen({
                           displayTrack.artist,
                           group.entry,
                         );
+                      const reason = reasonText(firstMatch, t);
                       return (
                         <li className="hit-row" key={group.entry.rank}>
                           <div
                             className={`hit-row__rank${
                               group.entry.rank <= 10 ? " hit-row__rank--top" : ""
                             }`}
-                            aria-label={`Rank ${group.entry.rank}`}
+                            aria-label={t.results.rows.rankAria(group.entry.rank)}
                           >
                             <span>#</span>
-                            {group.entry.rank.toLocaleString("en-US")}
+                            {formatNumber(group.entry.rank)}
                           </div>
                           <div className="hit-row__body">
                             <div className="hit-row__title-line">
@@ -685,13 +724,13 @@ export function ResultsScreen({
                                     ? "match-type--fuzzy"
                                     : "match-type--hit"
                                 }`}
-                                title={firstMatch.reason}
+                                title={reason}
                               >
                                 {group.bestConfidence === "fuzzy" ? (
-                                  "Close match"
+                                  t.matchTypes.close
                                 ) : (
                                   <>
-                                    <Check size={12} aria-hidden="true" /> Exact
+                                    <Check size={12} aria-hidden="true" /> {t.matchTypes.exact}
                                   </>
                                 )}
                               </span>
@@ -702,7 +741,7 @@ export function ResultsScreen({
                             {showTrackLine ? (
                               <div className="hit-row__library">
                                 <p>
-                                  <span>In your library</span>{" "}
+                                  <span>{t.results.rows.inYourLibrary}</span>{" "}
                                   {tracks.map((match, index) => (
                                     <span key={match.track.id}>
                                       {index > 0 ? " · " : ""}
@@ -712,11 +751,15 @@ export function ResultsScreen({
                                   ))}
                                 </p>
                                 {firstMatch.confidence === "fuzzy" ? (
-                                  <small>{firstMatch.reason}</small>
+                                  <small>{reason}</small>
                                 ) : null}
                               </div>
                             ) : null}
-                            <SourceChips sources={group.sources} provider={provider} className="hit-row__chips" />
+                            <SourceChips
+                              sources={group.sources}
+                              provider={provider}
+                              className="hit-row__chips"
+                            />
                           </div>
                         </li>
                       );
@@ -733,42 +776,53 @@ export function ResultsScreen({
                     <CircleAlert size={17} aria-hidden="true" />
                   </span>
                   <p>
-                    <strong>Not counted — worth a look.</strong> These titles are close to a list
-                    entry and the artist is compatible, but the match isn&apos;t certain enough to
-                    put in your score. Play the songs side by side if you want to be sure.
+                    <strong>{t.results.intros.possibleTitle}</strong>{" "}
+                    {t.results.intros.possibleBody}
                   </p>
                 </div>
                 {filteredPossible.length === 0 ? (
                   <EmptyPanel
                     icon={<Sparkles size={23} aria-hidden="true" />}
-                    title={filtersActive ? "No possible matches under these filters" : "No uncertain matches"}
+                    title={
+                      filtersActive
+                        ? t.results.empty.possibleEmptyFilteredTitle
+                        : t.results.empty.possibleEmptyTitle
+                    }
                   >
                     {filtersActive
-                      ? "Clear or change the filters to see everything in this category."
-                      : "Every counted hit was a confident match, and nothing else landed in the grey area. That's a clean result."}
+                      ? t.results.empty.possibleEmptyFilteredText
+                      : t.results.empty.possibleEmptyText}
                   </EmptyPanel>
                 ) : (
                   <ol className="hit-list">
                     {filteredPossible.map((item, index) => (
-                      <li className="hit-row hit-row--review" key={`${item.entry.rank}-${item.track.id}-${index}`}>
-                        <div className="hit-row__rank" aria-label={`Rank ${item.entry.rank}`}>
+                      <li
+                        className="hit-row hit-row--review"
+                        key={`${item.entry.rank}-${item.track.id}-${index}`}
+                      >
+                        <div
+                          className="hit-row__rank"
+                          aria-label={t.results.rows.rankAria(item.entry.rank)}
+                        >
                           <span>#</span>
-                          {item.entry.rank.toLocaleString("en-US")}
+                          {formatNumber(item.entry.rank)}
                         </div>
                         <div className="hit-row__body">
                           <div className="hit-row__title-line">
                             <h3>{item.entry.title}</h3>
-                            <span className="match-type match-type--review">Needs a look</span>
+                            <span className="match-type match-type--review">
+                              {t.matchTypes.needsLook}
+                            </span>
                           </div>
                           <p className="hit-row__artist">
                             {item.entry.artist} <span>· {item.entry.year}</span>
                           </p>
                           <div className="hit-row__library hit-row__library--review">
                             <p>
-                              <span>Your track</span> {item.track.title}
+                              <span>{t.results.rows.yourTrack}</span> {item.track.title}
                               <em> — {item.track.artist}</em>
                             </p>
-                            <small>{item.reason}</small>
+                            <small>{reasonText(item, t)}</small>
                           </div>
                           <SourceChips sources={item.track.sources} provider={provider} />
                         </div>
@@ -786,42 +840,53 @@ export function ResultsScreen({
                     <Info size={17} aria-hidden="true" />
                   </span>
                   <p>
-                    <strong>Same song, different recording.</strong> The list names a specific
-                    version — think live, acoustic or remix — and your library has another one.
-                    These are left out of your count on purpose.
+                    <strong>{t.results.intros.versionsTitle}</strong>{" "}
+                    {t.results.intros.versionsBody}
                   </p>
                 </div>
                 {filteredVersions.length === 0 ? (
                   <EmptyPanel
                     icon={<Info size={23} aria-hidden="true" />}
-                    title={filtersActive ? "No version notes under these filters" : "No version differences"}
+                    title={
+                      filtersActive
+                        ? t.results.empty.versionsEmptyFilteredTitle
+                        : t.results.empty.versionsEmptyTitle
+                    }
                   >
                     {filtersActive
-                      ? "Clear or change the filters to see everything in this category."
-                      : "Nothing in your selected sources matched a list song only by a different version."}
+                      ? t.results.empty.versionsEmptyFilteredText
+                      : t.results.empty.versionsEmptyText}
                   </EmptyPanel>
                 ) : (
                   <ol className="hit-list">
                     {filteredVersions.map((item, index) => (
-                      <li className="hit-row hit-row--version" key={`${item.entry.rank}-${item.track.id}-${index}`}>
-                        <div className="hit-row__rank" aria-label={`Rank ${item.entry.rank}`}>
+                      <li
+                        className="hit-row hit-row--version"
+                        key={`${item.entry.rank}-${item.track.id}-${index}`}
+                      >
+                        <div
+                          className="hit-row__rank"
+                          aria-label={t.results.rows.rankAria(item.entry.rank)}
+                        >
                           <span>#</span>
-                          {item.entry.rank.toLocaleString("en-US")}
+                          {formatNumber(item.entry.rank)}
                         </div>
                         <div className="hit-row__body">
                           <div className="hit-row__title-line">
                             <h3>{item.entry.title}</h3>
-                            <span className="match-type match-type--version">Version note</span>
+                            <span className="match-type match-type--version">
+                              {t.matchTypes.versionNote}
+                            </span>
                           </div>
                           <p className="hit-row__artist">
                             {item.entry.artist} <span>· {item.entry.year}</span>
                           </p>
                           <div className="hit-row__library hit-row__library--version">
                             <p>
-                              <span>Your track</span> {item.track.title}
+                              <span>{t.results.rows.yourTrack}</span> {item.track.title}
                               <em> — {item.track.artist}</em>
                             </p>
-                            {item.versionNote ? <small>{item.versionNote}</small> : null}
+                            <small>{versionNoteText(item, t)}</small>
                           </div>
                           <SourceChips sources={item.track.sources} provider={provider} />
                         </div>
@@ -839,27 +904,35 @@ export function ResultsScreen({
                     <ListMusic size={17} aria-hidden="true" />
                   </span>
                   <p>
-                    <strong>Not in the {analysis.edition} Top 2000.</strong> These{" "}
-                    {filteredNotInList.length.toLocaleString("en-US")}{" "}
-                    {filteredNotInList.length === 1 ? "song doesn't" : "songs don't"} appear on the
-                    list. Handy for double-checking a favourite that didn&apos;t make it.
+                    <strong>{t.results.intros.notTitle(analysis.edition)}</strong>{" "}
+                    {filteredNotInList.length > 0
+                      ? t.results.intros.notBody(filteredNotInList.length)
+                      : ""}
                   </p>
                 </div>
                 {filteredNotInList.length === 0 ? (
                   <EmptyPanel
-                    icon={filtersActive ? <Search size={23} aria-hidden="true" /> : <Sparkles size={23} aria-hidden="true" />}
-                    title={filtersActive ? "No songs match these filters" : "Nothing left over"}
+                    icon={
+                      filtersActive ? (
+                        <Search size={23} aria-hidden="true" />
+                      ) : (
+                        <Sparkles size={23} aria-hidden="true" />
+                      )
+                    }
+                    title={
+                      filtersActive ? t.results.empty.notEmptyFilteredTitle : t.results.empty.notEmptyTitle
+                    }
                   >
-                    {filtersActive
-                      ? "Try a different search or clear the filters."
-                      : "You scanned no unmatched songs — or you didn't scan anything. Either way, there's nothing to show here."}
+                    {filtersActive ? t.results.empty.notEmptyFilteredText : t.results.empty.notEmptyText}
                   </EmptyPanel>
                 ) : (
                   <>
                     <ul className="miss-list">
                       {filteredNotInList.slice(0, visibleNotInList).map((track, index) => (
                         <li className="miss-row" key={`${track.id}-${index}`}>
-                          <span className="miss-row__index">{String(index + 1).padStart(2, "0")}</span>
+                          <span className="miss-row__index">
+                            {formatNumber(index + 1).padStart(2, "0")}
+                          </span>
                           <div className="miss-row__copy">
                             <strong>{track.title}</strong>
                             <span>
@@ -878,9 +951,11 @@ export function ResultsScreen({
                           className="btn btn--ghost btn--sm"
                           onClick={() => setVisibleNotInList((count) => count + 60)}
                         >
-                          Show 60 more
+                          {t.results.searchMisc.loadMore}
                           <span>
-                            {Math.min(60, filteredNotInList.length - visibleNotInList)} remaining
+                            {t.results.searchMisc.remaining(
+                              Math.min(60, filteredNotInList.length - visibleNotInList),
+                            )}
                           </span>
                         </button>
                       </div>
@@ -893,32 +968,29 @@ export function ResultsScreen({
 
           <div className="results-actions">
             <div>
-              <p className="eyebrow">Changed your mind?</p>
-              <h3>Scan a different mix of sources.</h3>
+              <p className="eyebrow">{t.results.actions.eyebrow}</p>
+              <h3>{t.results.actions.title}</h3>
             </div>
             <div className="results-actions__buttons">
               <button type="button" className="btn btn--ink" onClick={onNewScan}>
-                <RefreshCw size={16} aria-hidden="true" /> Change sources
+                <RefreshCw size={16} aria-hidden="true" /> {t.results.actions.changeSources}
               </button>
               <button type="button" className="btn btn--ghost" onClick={onDisconnect}>
-                Disconnect <ArrowRight size={16} aria-hidden="true" />
+                {t.results.actions.disconnect} <ArrowRight size={16} aria-hidden="true" />
               </button>
             </div>
           </div>
         </section>
 
-        <section className="container method-note" aria-label="How the score is counted">
+        <section className="container method-note" aria-label={t.results.method.title}>
           <div className="method-note__icon">
             <Info size={20} aria-hidden="true" />
           </div>
           <div>
-            <h2>How this score is counted</h2>
+            <h2>{t.results.method.title}</h2>
             <p>
-              Your headline number counts <strong>unique Top 2000 entries</strong>. A song that
-              appears in {providerLikedLabel} and three playlists counts once, with every source
-              shown. Possible matches and different versions never enter the main count. Every song
-              was compared locally in your browser against the {analysis.edition} list; your
-              streaming library was not saved.
+              {t.results.method.before} <strong>{t.results.method.strong}</strong>
+              {t.results.method.after(providerLikedLabel, analysis.edition)}
             </p>
           </div>
         </section>

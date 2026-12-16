@@ -1,3 +1,5 @@
+import type { VersionFlag } from "./normalize";
+
 export interface Top2000Entry {
   rank: number;
   title: string;
@@ -48,6 +50,9 @@ export interface MatchedTrack {
   artistScore: number;
   reason: string;
   versionNote?: string;
+  /** Performance flags on the list entry and on the matched user track. */
+  listFlags: VersionFlag[];
+  trackFlags: VersionFlag[];
 }
 
 export interface SourceStat {

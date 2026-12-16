@@ -452,6 +452,45 @@ em {
   gap: 10px;
 }
 
+.lang-switch {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  border-radius: 3px;
+  background: rgba(15, 20, 25, 0.16);
+}
+
+.lang-switch__option {
+  padding: 5px 7px;
+  border-radius: 2px;
+  color: rgba(255, 255, 255, 0.8);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.lang-switch__option:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.lang-switch__option.is-active {
+  background: #fff;
+  color: var(--red);
+}
+
+.lang-switch__option:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
 .header-link {
   display: inline-flex;
   align-items: center;
@@ -4249,6 +4288,10 @@ em {
     grid-template-columns: 1fr;
     gap: 28px;
   }
+
+  .app-header__right--results .provider-badge {
+    display: none;
+  }
 }
 
 @media (max-width: 860px) {
@@ -4435,6 +4478,10 @@ em {
     height: 64px;
   }
 
+  .app-header .logo-word {
+    display: none;
+  }
+
   .app-header__step {
     display: none;
   }
@@ -4541,6 +4588,10 @@ em {
     display: inline;
   }
 
+  .app-header__right {
+    gap: 4px;
+  }
+
   .app-header__right--results {
     gap: 4px;
   }
@@ -4550,8 +4601,9 @@ em {
   }
 
   .app-header__right--results .btn--sm {
-    padding: 7px 9px;
-    font-size: 12px;
+    gap: 4px;
+    padding: 7px 8px;
+    font-size: 11.5px;
   }
 
   .app-header--results .logo-word {
@@ -4698,6 +4750,14 @@ em {
 }
 
 @media (max-width: 520px) {
+  .site-header .header-link {
+    display: none;
+  }
+
+  .site-header__actions {
+    gap: 6px;
+  }
+
   .source-row {
     gap: 8px;
     padding: 9px 10px;
@@ -4811,9 +4871,19 @@ em {
     display: none;
   }
 
+  .app-header__inner {
+    gap: 6px;
+  }
+
   .app-header__right--results .btn--sm {
-    padding: 7px 7px;
-    font-size: 11.5px;
+    gap: 3px;
+    padding: 7px 6px;
+    font-size: 11px;
+  }
+
+  .lang-switch__option {
+    padding: 5px 5px;
+    font-size: 10px;
   }
 }
 

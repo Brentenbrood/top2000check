@@ -15,15 +15,13 @@ import {
   Unplug,
 } from "lucide-react";
 import type { ScanSelection } from "@/lib/client/scan";
+import { useI18n } from "@/lib/i18n";
 import type { ProviderOverview } from "@/lib/providers/types";
 import type { ProviderId } from "@/lib/top2000/types";
+import { LanguageSwitcher } from "./LanguageSwitcher";
 import { Logo } from "./Logo";
 import { RibbonBackdrop } from "./RibbonBackdrop";
-import {
-  PROVIDER_META,
-  ProviderGlyph,
-  likedLabel,
-} from "./ProviderBits";
+import { PROVIDER_META, ProviderGlyph } from "./ProviderBits";
 
 export interface ClientSession {
   provider: ProviderId;
@@ -47,8 +45,11 @@ export function SetupScreen({
   onDisconnect: () => void;
   onStart: (selections: ScanSelection[]) => void;
 }) {
+  const { t, formatNumber } = useI18n();
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const meta = PROVIDER_META[session.provider];
+  const isDemo = session.provider === "demo";
+  const providerName = isDemo ? t.providers.demo : PROVIDER_META[session.provider].name;
+  const likedName = t.sources.liked(session.provider);
 
   const sources = useMemo<ScanSelection[]>(() => {
     if (!overview) return [];
@@ -56,7 +57,7 @@ export function SetupScreen({
       {
         key: "liked",
         kind: "liked",
-        label: likedLabel(session.provider),
+        label: likedName,
         expectedTotal: overview.likedCount,
       },
     ];
@@ -70,11 +71,17 @@ export function SetupScreen({
       });
     }
     return list;
-  }, [overview, session.provider]);
+  }, [overview, likedName]);
 
   useEffect(() => {
-    if (overview) setSelected(new Set(sources.map((source) => source.key)));
-  }, [overview, sources]);
+    if (!overview) return;
+    setSelected(
+      new Set([
+        "liked",
+        ...overview.playlists.map((playlist) => `playlist:${playlist.id}`),
+      ]),
+    );
+  }, [overview]);
 
   const likedSource = sources.find((source) => source.kind === "liked");
   const playlistSources = sources.filter((source) => source.kind === "playlist");
@@ -110,12 +117,11 @@ export function SetupScreen({
         <div className="container app-header__inner">
           <Logo light />
           <div className="app-header__right">
-            <span className="app-header__step">
-              Step <strong>2</strong> of 3
-            </span>
+            <LanguageSwitcher />
+            <span className="app-header__step">{t.common.stepOf(2, 3)}</span>
             <button type="button" className="btn btn--quiet btn--sm" onClick={onDisconnect}>
               <Unplug size={15} aria-hidden="true" />
-              Disconnect
+              {t.common.disconnect}
             </button>
           </div>
         </div>
@@ -123,27 +129,30 @@ export function SetupScreen({
 
       <main className="container setup">
         <div className="setup__intro">
-          <p className="eyebrow">Choose your sources</p>
+          <p className="eyebrow">{t.setup.eyebrow}</p>
           <h1>
-            What should we check against the <em>Top 2000?</em>
+            {t.setup.titleA} <em>{t.setup.titleEm}</em>
           </h1>
-          <p>
-            Pick the parts of your library you want to compare. Everything is selected by default
-            and you can switch sources off to keep the scan focused.
-          </p>
+          <p>{t.setup.intro}</p>
         </div>
 
         <div className="setup__layout">
-          <section className="setup-panel" aria-label="Library sources">
+          <section className="setup-panel" aria-label={t.setup.panelAria}>
             <div className="account-card">
               <span className={`account-avatar account-avatar--${session.provider}`} aria-hidden="true">
                 <ProviderGlyph provider={session.provider} size={22} />
               </span>
               <div className="account-card__copy">
-                <span className="account-card__label">Connected read-only</span>
-                <strong>{session.accountName}</strong>
+                <span className="account-card__label">{t.setup.connectedLabel}</span>
+                <strong>
+                  {isDemo
+                    ? t.setup.demoAccount
+                    : session.provider === "apple"
+                      ? t.setup.appleAccount
+                      : session.accountName}
+                </strong>
                 <span className="account-card__provider">
-                  {meta.name} · {session.provider === "demo" ? "sample library" : "session active"}
+                  {isDemo ? t.setup.demoSub : t.setup.sessionSub(providerName)}
                 </span>
               </div>
               <ShieldCheck className="account-card__shield" size={22} aria-hidden="true" />
@@ -153,8 +162,8 @@ export function SetupScreen({
               <div className="setup-loading" role="status" aria-live="polite">
                 <span className="spinner spinner--dark" aria-hidden="true" />
                 <div>
-                  <strong>Opening your {meta.name} library…</strong>
-                  <p>Reading your saved songs and the playlists you own.</p>
+                  <strong>{t.setup.loadingTitle(providerName)}</strong>
+                  <p>{t.setup.loadingText}</p>
                 </div>
               </div>
             ) : null}
@@ -163,14 +172,14 @@ export function SetupScreen({
               <div className="inline-error" role="alert">
                 <CircleAlert size={21} aria-hidden="true" />
                 <div>
-                  <strong>We couldn&apos;t open your library</strong>
+                  <strong>{t.setup.errorTitle}</strong>
                   <p>{error}</p>
                   <div className="inline-error__actions">
                     <button type="button" className="btn btn--ink btn--sm" onClick={onRetry}>
-                      <RefreshCw size={15} aria-hidden="true" /> Try again
+                      <RefreshCw size={15} aria-hidden="true" /> {t.common.tryAgain}
                     </button>
                     <button type="button" className="btn btn--quiet btn--sm" onClick={onDisconnect}>
-                      Disconnect
+                      {t.common.disconnect}
                     </button>
                   </div>
                 </div>
@@ -179,30 +188,28 @@ export function SetupScreen({
 
             {overview ? (
               <>
-                {overview.notes?.map((note) => (
-                  <p className="info-note" key={note}>
-                    <Info size={16} aria-hidden="true" /> {note}
+                {session.provider === "apple" ? (
+                  <p className="info-note">
+                    <Info size={16} aria-hidden="true" /> {t.setup.appleNote}
                   </p>
-                ))}
+                ) : null}
 
                 <div className="source-toolbar">
                   <div>
-                    <h2>Your library</h2>
-                    <p>
-                      {sources.length} {sources.length === 1 ? "source" : "sources"} found
-                    </p>
+                    <h2>{t.setup.libraryTitle}</h2>
+                    <p>{t.setup.sourcesFound(sources.length)}</p>
                   </div>
                   <button
                     type="button"
                     className="text-btn"
                     onClick={() => setAll(!allSelected)}
                   >
-                    {allSelected ? "Clear all" : "Select all"}
+                    {allSelected ? t.setup.clearAll : t.setup.selectAll}
                   </button>
                 </div>
 
                 <div className="source-group">
-                  <p className="source-group__label">Always worth checking</p>
+                  <p className="source-group__label">{t.setup.likedGroupLabel}</p>
                   {likedSource ? (
                     <label className="source-row source-row--liked">
                       <input
@@ -219,12 +226,12 @@ export function SetupScreen({
                       </span>
                       <span className="source-row__copy">
                         <strong>{likedSource.label}</strong>
-                        <small>Every song you saved with a heart or like.</small>
+                        <small>{t.setup.likedHelp}</small>
                       </span>
                       <span className="count-pill">
                         {likedSource.expectedTotal !== null
-                          ? `${likedSource.expectedTotal.toLocaleString("en-US")} songs`
-                          : "Counting during scan"}
+                          ? t.common.songCount(likedSource.expectedTotal)
+                          : t.setup.countedDuringScan}
                       </span>
                     </label>
                   ) : null}
@@ -232,16 +239,13 @@ export function SetupScreen({
 
                 <div className="source-group">
                   <div className="source-group__head">
-                    <p className="source-group__label">Your playlists</p>
-                    <span className="source-group__hint">Owned or editable only</span>
+                    <p className="source-group__label">{t.setup.playlistsGroupLabel}</p>
+                    <span className="source-group__hint">{t.setup.playlistsHint}</span>
                   </div>
                   {playlistSources.length === 0 ? (
                     <div className="empty-soft">
                       <ListMusic size={18} aria-hidden="true" />
-                      <p>
-                        No playlists you own or can edit were found. {likedSource?.label ?? "Liked Songs"}{" "}
-                        will still be checked.
-                      </p>
+                      <p>{t.setup.noPlaylists(likedName)}</p>
                     </div>
                   ) : (
                     <div className="source-list" tabIndex={-1}>
@@ -261,12 +265,12 @@ export function SetupScreen({
                           </span>
                           <span className="source-row__copy">
                             <strong>{source.label}</strong>
-                            <small>Playlist</small>
+                            <small>{t.sources.playlistKind}</small>
                           </span>
                           <span className="count-pill">
                             {source.expectedTotal !== null
-                              ? `${source.expectedTotal.toLocaleString("en-US")} songs`
-                              : "Counted during scan"}
+                              ? t.common.songCount(source.expectedTotal)
+                              : t.setup.countedDuringScan}
                           </span>
                         </label>
                       ))}
@@ -276,16 +280,11 @@ export function SetupScreen({
 
                 <div className="setup-panel__footer">
                   <div className="selection-summary">
-                    <strong>
-                      {selectedSources.length}{" "}
-                      {selectedSources.length === 1 ? "source" : "sources"} selected
-                    </strong>
+                    <strong>{t.setup.footerSources(selectedSources.length)}</strong>
                     <span>
                       {selectedSources.length === 0
-                        ? "Pick at least one source to continue."
-                        : hasUnknownTotal
-                          ? `About ${knownTotal.toLocaleString("en-US")}+ songs to check`
-                          : `About ${knownTotal.toLocaleString("en-US")} songs to check`}
+                        ? t.setup.footerPickAtLeastOne
+                        : t.setup.footerAboutSongs(formatNumber(knownTotal), hasUnknownTotal)}
                     </span>
                   </div>
                   <button
@@ -294,33 +293,27 @@ export function SetupScreen({
                     onClick={start}
                     disabled={selectedSources.length === 0 || loading}
                   >
-                    Check my music <ArrowRight size={18} aria-hidden="true" />
+                    {t.setup.checkButton} <ArrowRight size={18} aria-hidden="true" />
                   </button>
                 </div>
               </>
             ) : null}
           </section>
 
-          <aside className="setup-aside" aria-label="Good to know">
+          <aside className="setup-aside" aria-label={t.setup.aside.knowEyebrow}>
             <div className="aside-card aside-card--dark">
               <RibbonBackdrop variant="aside" />
-              <p className="eyebrow eyebrow--light">Good to know</p>
+              <p className="eyebrow eyebrow--light">{t.setup.aside.knowEyebrow}</p>
               <h2>
-                Your library stays <em>yours.</em>
+                {t.setup.aside.knowTitleA} <em>{t.setup.aside.knowTitleEm}</em>
               </h2>
               <ul className="check-list check-list--light">
-                <li>
-                  <ShieldCheck size={17} aria-hidden="true" />
-                  <span>We only ask for read access. Nothing in your account is changed.</span>
-                </li>
-                <li>
-                  <ShieldCheck size={17} aria-hidden="true" />
-                  <span>Songs are compared in your browser and are never written to a database.</span>
-                </li>
-                <li>
-                  <ShieldCheck size={17} aria-hidden="true" />
-                  <span>Disconnecting clears the session immediately.</span>
-                </li>
+                {t.setup.aside.checks.map((check) => (
+                  <li key={check}>
+                    <ShieldCheck size={17} aria-hidden="true" />
+                    <span>{check}</span>
+                  </li>
+                ))}
               </ul>
             </div>
 
@@ -328,22 +321,19 @@ export function SetupScreen({
               <span className="aside-card__icon">
                 <Sparkles size={19} aria-hidden="true" />
               </span>
-              <h3>What counts as “in the list”?</h3>
-              <p>
-                A song needs the right title <em>and</em> a compatible artist. Remasters and
-                album labels are ignored. Live, acoustic or remix versions are flagged separately.
-              </p>
+              <h3>{t.setup.aside.whatTitle}</h3>
+              <p>{t.setup.aside.whatText}</p>
               <div className="aside-legend">
                 <span className="match-type match-type--hit">
-                  <Check size={12} aria-hidden="true" /> Counted
+                  <Check size={12} aria-hidden="true" /> {t.matchTypes.counted}
                 </span>
-                <span className="match-type match-type--version">Version note</span>
-                <span className="match-type match-type--review">Needs a look</span>
+                <span className="match-type match-type--version">{t.matchTypes.versionNote}</span>
+                <span className="match-type match-type--review">{t.matchTypes.needsLook}</span>
               </div>
             </div>
 
             <button type="button" className="back-link" onClick={onDisconnect}>
-              <ArrowLeft size={15} aria-hidden="true" /> Use a different service
+              <ArrowLeft size={15} aria-hidden="true" /> {t.setup.aside.back}
             </button>
           </aside>
         </div>

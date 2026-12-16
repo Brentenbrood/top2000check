@@ -15,6 +15,10 @@ export interface ScanSourceState extends ScanSelection {
   processed: number;
 }
 
+export type ScanNotice =
+  | { kind: "rate_limited"; seconds: number }
+  | { kind: "retrying"; seconds: number | null };
+
 export interface ScanProgressState {
   sources: ScanSourceState[];
   currentKey: string | null;
@@ -22,7 +26,7 @@ export interface ScanProgressState {
   totalExpectedKnown: number;
   hasUnknownTotals: boolean;
   uniqueTracks: number;
-  notice: string | null;
+  notice: ScanNotice | null;
 }
 
 export interface ScanSourceCheckpoint extends ScanSourceState {
@@ -44,7 +48,7 @@ export interface ScanCheckpoint {
 
 export interface ScanCallbacks {
   onProgress: (state: ScanProgressState) => void;
-  onNotice: (notice: string | null) => void;
+  onNotice: (notice: ScanNotice | null) => void;
 }
 
 export class ScanInterruptedError extends Error {
@@ -130,20 +134,13 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-const PROVIDER_NAMES: Record<ProviderId, string> = {
-  spotify: "Spotify",
-  deezer: "Deezer",
-  apple: "Apple Music",
-  demo: "the demo service",
-};
-
 async function fetchPageWithRetry(args: {
   provider: ProviderId;
   source: ScanSourceState;
   offset: number;
   appleToken: string | undefined;
   signal: AbortSignal;
-  setNotice: (notice: string | null) => void;
+  setNotice: (notice: ScanNotice | null) => void;
   maxTransientRetries: number;
   retryBaseDelayMs: number;
 }): Promise<Awaited<ReturnType<typeof fetchTrackPage>>> {
@@ -157,7 +154,6 @@ async function fetchPageWithRetry(args: {
     maxTransientRetries,
     retryBaseDelayMs,
   } = args;
-  const providerName = PROVIDER_NAMES[provider];
   const maxRateLimitRetries = 4;
   let rateLimitRetries = 0;
   let transientRetries = 0;
@@ -183,7 +179,7 @@ async function fetchPageWithRetry(args: {
       ) {
         rateLimitRetries += 1;
         const seconds = Math.min(30, Math.max(1, error.retryAfter ?? 2));
-        setNotice(`${providerName} is limiting requests. Retrying in ${seconds}s…`);
+        setNotice({ kind: "rate_limited", seconds });
         await sleep(seconds * 1000, signal);
         continue;
       }
@@ -196,10 +192,10 @@ async function fetchPageWithRetry(args: {
         transientRetries += 1;
         if (delayMs > 0) {
           const seconds = Math.max(1, Math.round(delayMs / 1000));
-          setNotice(`${providerName} had a temporary hiccup. Retrying in ${seconds}s…`);
+          setNotice({ kind: "retrying", seconds });
           await sleep(delayMs, signal);
         } else {
-          setNotice(`${providerName} had a temporary hiccup. Retrying…`);
+          setNotice({ kind: "retrying", seconds: null });
           await Promise.resolve();
         }
         continue;
@@ -249,7 +245,7 @@ export async function scanLibrary(args: {
   let totalProcessed = checkpoint.totalProcessed;
   let currentKey =
     sources.find((source) => source.status === "scanning")?.key ?? null;
-  let notice: string | null = null;
+  let notice: ScanNotice | null = null;
 
   const totalExpectedKnown = sources.reduce(
     (sum, source) => sum + (typeof source.expectedTotal === "number" ? source.expectedTotal : 0),
@@ -279,7 +275,7 @@ export async function scanLibrary(args: {
     });
   };
 
-  const setNotice = (value: string | null) => {
+  const setNotice = (value: ScanNotice | null) => {
     notice = value;
     callbacks.onNotice(value);
     emit();

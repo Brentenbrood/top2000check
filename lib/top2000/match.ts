@@ -45,6 +45,8 @@ interface Evaluation {
   artistScore: number;
   reason: string;
   versionNote?: string;
+  listFlags: VersionFlag[];
+  trackFlags: VersionFlag[];
   flagsEqual: boolean;
   yearDistance: number;
 }
@@ -140,6 +142,8 @@ function classifyCandidate(
     artistScore,
     reason,
     versionNote,
+    listFlags: entry.norm.flags,
+    trackFlags: norm.flags,
     flagsEqual,
     yearDistance,
   };
@@ -254,6 +258,8 @@ export class Top2000Matcher {
       artistScore: Number(best.artistScore.toFixed(3)),
       reason: best.reason,
       ...(best.versionNote ? { versionNote: best.versionNote } : {}),
+      listFlags: best.listFlags,
+      trackFlags: best.trackFlags,
     };
   }
 }

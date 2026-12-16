@@ -13,6 +13,7 @@ Built with Next.js 16 (App Router), TypeScript and plain CSS. The song dataset i
 - **Results** — headline count, highest entry, per-source breakdown, search, source filter, and separate tabs for counted matches, possible matches, different versions and songs not in the list. Focus moves to the result summary when a scan finishes.
 - **Loading modal** — every provider connection shows a blocking branded progress dialog: while the OAuth URL is prepared, during the provider redirect, while Apple Music opens, and while sign-in completes on return.
 - **Resilient scans** — provider requests time out after 15 seconds, rate limits and transient failures are retried, and “Try again” resumes from the failed source/page instead of restarting completed sources.
+- **Dutch by default, English on demand** — a compact NL/EN picker in every header switches the entire interface, errors, privacy page and document metadata. The choice is stored in `localStorage` and the `t2k_locale` cookie.
 - **Privacy-first** — no database, no analytics. Provider tokens live in an encrypted HTTP-only cookie (Spotify/Deezer) or `sessionStorage` (Apple Music user token) and are cleared on disconnect.
 
 | Provider | Needs credentials? | Notes |
@@ -184,6 +185,7 @@ app/
 components/                Landing, SetupScreen, ScanningScreen, ResultsScreen, ConnectionModal, RibbonBackdrop, shared bits
 lib/
   auth/                    Encrypted JWE cookies, PKCE/state helpers, sign-in completion
+  i18n/                    Dutch (default) and English message catalogue + locale provider
   client/                  Browser API client, resumable scanner, matcher runner, Apple MusicKit loader
   providers/               Spotify, Deezer, Apple and demo adapters, timeout-aware fetch + server auth wrapper
   top2000/                 Types, normalisation, matcher

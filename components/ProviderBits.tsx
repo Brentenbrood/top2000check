@@ -1,14 +1,14 @@
+"use client";
+
 import { AudioLines, Disc3, Heart, ListMusic, Music2, Sparkles } from "lucide-react";
+import { useI18n } from "@/lib/i18n";
 import type { SourceRef, ProviderId } from "@/lib/top2000/types";
 
-export const PROVIDER_META: Record<
-  ProviderId,
-  { name: string; shortName: string; sourceNoun: string }
-> = {
-  spotify: { name: "Spotify", shortName: "Spotify", sourceNoun: "Liked Songs" },
-  deezer: { name: "Deezer", shortName: "Deezer", sourceNoun: "Favourite tracks" },
-  apple: { name: "Apple Music", shortName: "Apple Music", sourceNoun: "Library Songs" },
-  demo: { name: "Demo library", shortName: "Demo", sourceNoun: "Liked Songs" },
+export const PROVIDER_META: Record<ProviderId, { name: string }> = {
+  spotify: { name: "Spotify" },
+  deezer: { name: "Deezer" },
+  apple: { name: "Apple Music" },
+  demo: { name: "Demo library" },
 };
 
 export function ProviderGlyph({
@@ -42,20 +42,19 @@ export function ProviderBadge({
   label?: string;
   compact?: boolean;
 }) {
+  const { t } = useI18n();
+  const display = label ?? (provider === "demo" ? t.providers.demo : PROVIDER_META[provider].name);
+
   return (
-    <span className={`provider-badge provider-badge--${provider}${compact ? " provider-badge--compact" : ""}`}>
+    <span
+      className={`provider-badge provider-badge--${provider}${
+        compact ? " provider-badge--compact" : ""
+      }`}
+    >
       <ProviderGlyph provider={provider} size={compact ? 13 : 15} />
-      {label ?? PROVIDER_META[provider].name}
+      {display}
     </span>
   );
-}
-
-export function likedLabel(provider: ProviderId): string {
-  return provider === "deezer" || provider === "apple" ? PROVIDER_META[provider].sourceNoun : "Liked Songs";
-}
-
-export function sourceDisplayName(source: SourceRef, provider: ProviderId): string {
-  return source.kind === "liked" ? likedLabel(provider) : source.name;
 }
 
 export function SourceChips({
@@ -69,15 +68,17 @@ export function SourceChips({
   max?: number;
   className?: string;
 }) {
+  const { t } = useI18n();
   const visible = typeof max === "number" ? sources.slice(0, max) : sources;
   const hidden = sources.length - visible.length;
+
   return (
     <span className={`source-chips ${className}`}>
       {visible.map((source) =>
         source.kind === "liked" ? (
           <span className="source-chip source-chip--liked" key="liked">
             <Heart size={12} aria-hidden="true" />
-            {likedLabel(provider)}
+            {t.sources.liked(provider)}
           </span>
         ) : (
           <span className="source-chip" key={`playlist:${source.id}`} title={source.name}>

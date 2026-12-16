@@ -31,7 +31,7 @@ function redirectToApp(request: NextRequest, params: Record<string, string>): Ne
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
     return NextResponse.redirect(url);
   } catch {
-    return new NextResponse("Authentication is not configured correctly on this deployment.", {
+    return new NextResponse("Sign-in isn't available right now. Please try again later.", {
       status: 503,
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
     });
@@ -49,13 +49,13 @@ export async function GET(
 
   const provider = getConfiguredOAuthProvider(rawProvider);
   if (!provider) {
-    const message = `${rawProvider} isn't configured on this deployment.`;
+    const message = `${rawProvider} isn't available right now.`;
     return wantsJson
       ? jsonError(503, "not_configured", message)
       : redirectToApp(request, { authError: "not_configured", provider: rawProvider });
   }
   if (!isSessionSecretConfigured() && process.env.NODE_ENV === "production") {
-    const message = "Session encryption is not configured on this deployment.";
+    const message = "Sign-in isn't available right now. Please try again later.";
     return wantsJson
       ? jsonError(503, "not_configured", message)
       : redirectToApp(request, { authError: "not_configured", provider });

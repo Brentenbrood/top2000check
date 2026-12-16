@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  AppleAuthError,
   authorizeAppleMusic,
   clearStoredAppleToken,
   getStoredAppleToken,
   preloadAppleMusic,
 } from "@/lib/client/apple";
 import { ApiError, fetchProviderOverview } from "@/lib/client/api";
+import { useI18n, type Messages } from "@/lib/i18n";
 import { runMatcher } from "@/lib/client/match-runner";
 import {
   createScanCheckpoint,
@@ -24,6 +26,7 @@ import type { AnalysisResult, ProviderId } from "@/lib/top2000/types";
 import { ConnectionModal, type ConnectionStage } from "@/components/ConnectionModal";
 import { Landing, type LandingNotice } from "@/components/Landing";
 import { Logo } from "@/components/Logo";
+import { PROVIDER_META } from "@/components/ProviderBits";
 import { ResultsScreen } from "@/components/ResultsScreen";
 import { ScanningScreen, type ScanErrorInfo } from "@/components/ScanningScreen";
 import { SetupScreen, type ClientSession } from "@/components/SetupScreen";
@@ -55,12 +58,15 @@ interface CompletionResult {
   error?: { code: string; message: string };
 }
 
-const PROVIDER_LABEL_FOR_ERROR: Record<string, string> = {
-  spotify: "Spotify",
-  deezer: "Deezer",
-  apple: "Apple Music",
-  demo: "Demo library",
-};
+class ConnectError extends Error {}
+
+function providerDisplayName(provider: string | null | undefined, t: Messages): string {
+  if (provider === "demo") return t.providers.demo;
+  if (provider === "spotify" || provider === "deezer" || provider === "apple") {
+    return PROVIDER_META[provider].name;
+  }
+  return t.errors.genericProvider;
+}
 
 // StrictMode may run the mount effect twice in development; share the
 // in-flight completion request so the one-time OAuth code is only exchanged once.
@@ -106,27 +112,6 @@ function requestCompletion(provider: "spotify" | "deezer"): Promise<CompletionRe
   return promise;
 }
 
-function authErrorMessage(code: string, provider: string | null): string {
-  const providerLabel = provider ? PROVIDER_LABEL_FOR_ERROR[provider] ?? "that service" : "your service";
-  switch (code) {
-    case "access_denied":
-      return "Sign-in was cancelled. Nothing from your library was read.";
-    case "not_configured":
-      return `${providerLabel} isn't configured on this deployment yet. Add its credentials to enable it, or explore the demo library.`;
-    case "invalid_state":
-    case "missing_code":
-      return "That sign-in link expired or couldn't be verified. Please try connecting again.";
-    case "reauth_required":
-    case "forbidden":
-      return `We couldn't finish signing in with ${providerLabel}. Please try again.`;
-    case "network_error":
-    case "upstream_error":
-      return `We couldn't reach ${providerLabel} to finish signing in. Please try again in a moment.`;
-    default:
-      return "Sign-in didn't complete. Please try again.";
-  }
-}
-
 /**
  * Resolves after the browser has had a chance to paint pending modal state.
  * The timeout fallback keeps navigation moving when rAF is throttled (for
@@ -156,11 +141,12 @@ function waitForPaint(maxMs = 80): Promise<void> {
 }
 
 function LoadingScreen() {
+  const { t } = useI18n();
   return (
     <div className="loading-screen" role="status" aria-live="polite">
       <Logo />
       <span className="spinner spinner--dark" aria-hidden="true" />
-      <p>Warming up the countdown…</p>
+      <p>{t.common.loading}</p>
     </div>
   );
 }
@@ -176,6 +162,9 @@ export default function HomePage() {
   const [connection, setConnectionState] = useState<ConnectionState | null>(null);
   const [scanRuntime, setScanRuntime] = useState<ScanRuntime | null>(null);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
+  const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const sessionGenerationRef = useRef(0);
   const scanControllerRef = useRef<AbortController | null>(null);
@@ -221,13 +210,17 @@ export default function HomePage() {
       setOverview(data);
       setOverviewLoading(false);
       setSession((current) =>
-        current && current.provider === clientSession.provider
+        current &&
+        current.provider === clientSession.provider &&
+        (current.provider === "spotify" || current.provider === "deezer")
           ? { ...current, accountName: data.accountName }
           : current,
       );
     } catch (error) {
       if (generation !== sessionGenerationRef.current) return;
       setOverviewLoading(false);
+      const copy = tRef.current;
+      const providerName = providerDisplayName(clientSession.provider, copy);
 
       if (error instanceof ApiError && error.code === "reauth_required") {
         sessionGenerationRef.current += 1;
@@ -240,11 +233,14 @@ export default function HomePage() {
         setSession(null);
         setOverview(null);
         setPhase("landing");
-        setNotice({ tone: "error", message: error.message });
+        setNotice({
+          tone: "error",
+          message: copy.errors.overview(error.code, providerName),
+        });
         return;
       }
       setOverviewError(
-        error instanceof Error ? error.message : "We couldn't load your library. Please try again.",
+        copy.errors.overview(error instanceof ApiError ? error.code : "unknown", providerName),
       );
     }
   }
@@ -284,14 +280,15 @@ export default function HomePage() {
     setNotice(null);
 
     if (provider === "demo") {
-      await enterSession({ provider: "demo", accountName: "Demo listener" });
+      await enterSession({ provider: "demo", accountName: "" });
       return;
     }
 
     connectGuardRef.current = true;
+    const copy = tRef.current;
+    const providerName = providerDisplayName(provider, copy);
 
     if (provider === "spotify" || provider === "deezer") {
-      const providerName = PROVIDER_LABEL_FOR_ERROR[provider] ?? provider;
       // Paint the modal before any network or navigation work starts. Once
       // navigation begins the modal stays visible until the provider page commits.
       setConnection({ provider, stage: "preparing" });
@@ -303,16 +300,23 @@ export default function HomePage() {
         const [, response] = await Promise.all([waitForPaint(80), authRequest]);
         const data = (await response.json().catch(() => null)) as {
           authorizeUrl?: string;
-          error?: { message?: string };
+          error?: { code?: string; message?: string };
         } | null;
         const authorizeUrl = typeof data?.authorizeUrl === "string" ? data.authorizeUrl : null;
         if (!response.ok || !authorizeUrl) {
-          throw new Error(
-            data?.error?.message ?? `We couldn't start sign-in with ${providerName}. Please try again.`,
+          throw new ConnectError(
+            data?.error?.code
+              ? copy.errors.auth(data.error.code, providerName)
+              : copy.errors.startConnect(providerName),
           );
         }
-        const parsed = new URL(authorizeUrl);
-        if (parsed.protocol !== "https:") throw new Error("The sign-in service returned an unexpected URL.");
+        let parsed: URL;
+        try {
+          parsed = new URL(authorizeUrl);
+        } catch {
+          throw new ConnectError(copy.errors.unexpectedUrl);
+        }
+        if (parsed.protocol !== "https:") throw new ConnectError(copy.errors.unexpectedUrl);
 
         setConnection({ provider, stage: "redirecting" });
         await waitForPaint(70);
@@ -322,9 +326,7 @@ export default function HomePage() {
         setNotice({
           tone: "error",
           message:
-            error instanceof Error
-              ? error.message
-              : `We couldn't start sign-in with ${providerName}. Please try again.`,
+            error instanceof ConnectError ? error.message : copy.errors.startConnect(providerName),
         });
       }
       return;
@@ -336,14 +338,15 @@ export default function HomePage() {
       const token = await authorizeAppleMusic();
       appleTokenRef.current = token;
       setConnection({ provider: "apple", stage: "loading" });
-      await enterSession({ provider: "apple", accountName: "Apple Music listener" });
+      await enterSession({ provider: "apple", accountName: "" });
     } catch (error) {
+      const failureCopy = tRef.current;
       setNotice({
         tone: "error",
         message:
-          error instanceof Error
-            ? error.message
-            : "Apple Music sign-in could not be completed. Please try again.",
+          error instanceof AppleAuthError
+            ? failureCopy.errors.apple(error.code)
+            : failureCopy.errors.apple("failed"),
       });
     } finally {
       closeConnection();
@@ -417,20 +420,20 @@ export default function HomePage() {
           return;
         }
         const interrupted = error instanceof ScanInterruptedError ? error : null;
+        const failureCopy = tRef.current;
+        const providerName = providerDisplayName(clientSession.provider, failureCopy);
         setScanRuntime((previous) => {
           if (!previous) return previous;
           const currentSource = previous.progress.sources.find(
             (source) => source.key === previous.progress.currentKey,
           );
+          const errorCode = interrupted?.code ?? "upstream_error";
           return {
             ...previous,
             comparing: false,
             error: {
-              code: interrupted?.code ?? "upstream_error",
-              message:
-                error instanceof Error && error.message
-                  ? error.message
-                  : "Something interrupted the scan. Please try again.",
+              code: errorCode,
+              message: failureCopy.errors.scan(errorCode, providerName),
               sourceLabel: interrupted?.sourceLabel ?? currentSource?.label ?? null,
             },
           };
@@ -511,6 +514,7 @@ export default function HomePage() {
       // attempts have had a chance to read them.
       if (shouldCleanUrl) window.history.replaceState({}, "", window.location.pathname);
 
+      const copy = tRef.current;
       setConfig(loadedConfig);
       if (loadedConfig?.providers.apple) preloadAppleMusic();
 
@@ -519,9 +523,12 @@ export default function HomePage() {
           closeConnection();
           setNotice({
             tone: "error",
-            message:
-              completion?.error?.message ??
-              authErrorMessage(completion?.error?.code ?? "server_error", finishingProvider),
+            message: completion?.error?.code
+              ? copy.errors.auth(
+                  completion.error.code,
+                  providerDisplayName(finishingProvider, copy),
+                )
+              : copy.errors.completionFailed,
           });
           setPhase("landing");
           return;
@@ -529,7 +536,7 @@ export default function HomePage() {
         setConnection({ provider: finishingProvider, stage: "loading" });
         await enterSession({
           provider: finishingProvider,
-          accountName: completion.accountName ?? "Listener",
+          accountName: completion.accountName ?? "",
         });
         if (cancelled) return;
         closeConnection();
@@ -543,19 +550,18 @@ export default function HomePage() {
       ) {
         cookieSession = {
           provider: sessionData.provider,
-          accountName: sessionData.accountName ?? "Listener",
+          accountName: sessionData.accountName ?? providerDisplayName(sessionData.provider, copy),
         };
       }
 
       if (authError) {
-        setNotice({ tone: "error", message: authErrorMessage(authError, errorProvider) });
+        setNotice({
+          tone: "error",
+          message: copy.errors.auth(authError, providerDisplayName(errorProvider, copy)),
+        });
       } else if (connected === "spotify" || connected === "deezer") {
         if (!cookieSession) {
-          setNotice({
-            tone: "error",
-            message:
-              "Sign-in finished, but we couldn't find your session. Make sure cookies are enabled (and HTTPS is used in production), then try connecting again.",
-          });
+          setNotice({ tone: "error", message: copy.errors.sessionMissing });
         }
       }
 
@@ -568,7 +574,7 @@ export default function HomePage() {
         const storedToken = getStoredAppleToken();
         if (storedToken) {
           appleTokenRef.current = storedToken;
-          void enterSession({ provider: "apple", accountName: "Apple Music listener" });
+          void enterSession({ provider: "apple", accountName: "" });
           return;
         }
       }
@@ -582,10 +588,7 @@ export default function HomePage() {
       // back/forward cache with the redirect modal still open. Reset it.
       if (connectionRef.current) {
         closeConnection();
-        setNotice({
-          tone: "info",
-          message: "Sign-in was cancelled. You can try again whenever you're ready.",
-        });
+        setNotice({ tone: "info", message: tRef.current.errors.signInCancelled });
       }
     };
     window.addEventListener("pageshow", onPageShow);
@@ -638,7 +641,7 @@ export default function HomePage() {
           void disconnect({
             notice: {
               tone: "info",
-              message: "Your session expired. Reconnect below to run the check again.",
+              message: t.errors.reconnectNotice,
             },
           })
         }
